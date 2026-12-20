@@ -1,6 +1,8 @@
 // Без чёрного окна консоли на Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod crash;
+
 use anyhow::{Context, Result, bail};
 use directories::{BaseDirs, UserDirs};
 use eframe::egui;
@@ -356,12 +358,13 @@ impl eframe::App for InstallerApp {
     }
 }
 
-fn main() -> eframe::Result {
+fn run(renderer: eframe::Renderer) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([520.0, 330.0])
             .with_resizable(false)
             .with_title("Установка w-Launcher"),
+        renderer,
         ..Default::default()
     };
     eframe::run_native(
@@ -369,6 +372,19 @@ fn main() -> eframe::Result {
         options,
         Box::new(|_cc| Ok(Box::new(InstallerApp::new()))),
     )
+}
+
+fn main() {
+    crash::install_panic_hook("Установщик w-Launcher: ошибка");
+    // Сначала современная графика (wgpu); если не вышло, запасной вариант через OpenGL.
+    if let Err(first) = run(eframe::Renderer::Wgpu)
+        && let Err(second) = run(eframe::Renderer::Glow)
+    {
+        crash::report(
+            "Установщик не запустился",
+            &format!("Не удалось открыть окно.\n\nwgpu: {first}\nOpenGL: {second}"),
+        );
+    }
 }
 
 #[cfg(test)]

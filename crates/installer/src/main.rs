@@ -169,24 +169,14 @@ fn extract(data: Vec<u8>, dir: &Path, p: &Arc<Mutex<Progress>>, ctx: &egui::Cont
 
 #[cfg(windows)]
 fn make_shortcut(link: &Path, target: &Path, workdir: &Path) -> Result<()> {
-    use std::os::windows::process::CommandExt;
-    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');\
-         $s.TargetPath='{}';$s.WorkingDirectory='{}';$s.IconLocation='{},0';$s.Save()",
-        esc(link),
-        esc(target),
-        esc(workdir),
-        esc(target)
-    );
-    let st = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .status()
-        .context("запуск PowerShell")?;
-    if !st.success() {
-        bail!("не удалось создать ярлык {}", link.display());
-    }
+    // Ярлык .lnk пишется напрямую, без запуска PowerShell: антивирусы подозрительно
+    // относятся к неподписанным программам, которые запускают PowerShell.
+    let mut sl = mslnk::ShellLink::new(target)
+        .map_err(|e| anyhow::anyhow!("ярлык: {e}"))?;
+    sl.set_working_dir(Some(workdir.to_string_lossy().into_owned()));
+    sl.set_icon_location(Some(target.to_string_lossy().into_owned()));
+    sl.create_lnk(link)
+        .map_err(|e| anyhow::anyhow!("не удалось создать ярлык {}: {e}", link.display()))?;
     Ok(())
 }
 

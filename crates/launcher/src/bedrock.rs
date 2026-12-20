@@ -14,18 +14,17 @@ pub fn supported() -> bool {
 pub fn installed() -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "(Get-AppxPackage -Name Microsoft.MinecraftUWP | Measure-Object).Count",
-            ])
-            .creation_flags(0x0800_0000)
-            .output();
-        return out
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().unwrap_or(0) > 0)
+        // Список установленных приложений Microsoft Store лежит в реестре пользователя.
+        // Читаем его напрямую, без запуска PowerShell.
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+        let path = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        return RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(path)
+            .map(|k| {
+                k.enum_keys()
+                    .flatten()
+                    .any(|n| n.starts_with("Microsoft.MinecraftUWP_"))
+            })
             .unwrap_or(false);
     }
     #[allow(unreachable_code)]

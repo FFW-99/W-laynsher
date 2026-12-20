@@ -1,6 +1,6 @@
 [package]
 name = "w-installer"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 authors = ["FFW"]
 license = "CC-BY-NC-SA-4.0"
@@ -11,3 +11,9 @@ directories = "6.0.0"
 eframe = "0.38.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[target.'cfg(windows)'.dependencies]
+mslnk = "0.1.8"

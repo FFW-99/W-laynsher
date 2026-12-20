@@ -161,6 +161,18 @@ pub fn cleanup_old() {
 
 #[cfg(test)]
 mod tests {
+    /// Настоящий запрос к GitHub: `cargo test -- --ignored live_check`.
+    #[test]
+    #[ignore]
+    fn live_check_against_github() {
+        let r = check().expect("запрос к GitHub должен пройти");
+        println!("результат проверки: {:?}", match &r {
+            Check::NoRepo => "NoRepo".to_string(),
+            Check::UpToDate => "UpToDate".to_string(),
+            Check::Available { tag, url } => format!("Available {tag} {url}"),
+        });
+    }
+
     use super::*;
 
     fn release(tag: &str, assets: &[&str]) -> Release {

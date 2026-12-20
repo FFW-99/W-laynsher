@@ -112,6 +112,8 @@ pub struct LauncherApp {
     pub update_msg: Option<String>,
     /// Тег версии, до которой лаунчер только что обновился (нужен перезапуск).
     pub update_ready: Option<String>,
+    /// Показывать окно «Вышло обновление» (после автоматической проверки).
+    pub update_popup: bool,
     /// Разрешены ли фоновые задачи (в тестах выключено).
     pub background: bool,
     pub new_inst: NewInst,
@@ -129,7 +131,7 @@ impl LauncherApp {
             .settings
             .selected
             .min(store.instances.len().saturating_sub(1));
-        let app = Self {
+        let mut app = Self {
             ctx,
             tx,
             rx,
@@ -154,6 +156,7 @@ impl LauncherApp {
             update_failures: 0,
             update_msg: None,
             update_ready: None,
+            update_popup: false,
             background: start_tasks,
             new_inst: NewInst {
                 open: false,
@@ -166,6 +169,8 @@ impl LauncherApp {
         };
         if start_tasks {
             update::cleanup_old();
+            // При каждом запуске сразу проверяем обновления, не дожидаясь суток.
+            app.store.settings.last_update_check = 0;
             app.spawn(|rep| {
                 rep.send(Msg::Manifest(
                     mojang::fetch_manifest().map_err(|e| format!("{e:#}")),
@@ -552,6 +557,10 @@ impl LauncherApp {
                                     if self.store.settings.auto_install && self.busy.is_none() {
                                         self.start_update_apply(tag, url);
                                     } else {
+                                        let new_tag = self.update.as_ref().is_none_or(|u| u.0 != tag);
+                                        if new_tag {
+                                            self.update_popup = true;
+                                        }
                                         self.update = Some((tag, url));
                                     }
                                 }
@@ -665,6 +674,7 @@ mod tests {
         app.pump();
         assert!(!app.update_checking);
         assert_eq!(app.update.as_ref().map(|u| u.0.as_str()), Some("v9.0.0"));
+        assert!(app.update_popup, "при найденном обновлении показывается окно");
         let t = app.store.settings.last_update_check;
         assert!(t > 0);
         assert!(update::seconds_until_due(now_secs(), t) > 23 * 3600, "следующая проверка через ~сутки");

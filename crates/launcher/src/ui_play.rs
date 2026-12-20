@@ -463,6 +463,45 @@ impl LauncherApp {
         self.window_new_instance(ctx);
         self.window_delete(ctx);
         self.window_auth(ctx);
+        self.window_update(ctx);
+    }
+
+    /// Окно «Вышло обновление» при запуске.
+    fn window_update(&mut self, ctx: &egui::Context) {
+        if !self.update_popup {
+            return;
+        }
+        let Some((tag, url)) = self.update.clone() else {
+            self.update_popup = false;
+            return;
+        };
+        let mut later = false;
+        let mut apply = false;
+        egui::Window::new("Вышло обновление")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Вышла новая версия лаунчера: {tag} (у вас {}).",
+                    env!("CARGO_PKG_VERSION")
+                ));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.busy.is_none(), egui::Button::new("Обновить")).clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Позже").clicked() {
+                        later = true;
+                    }
+                });
+            });
+        if apply {
+            self.update_popup = false;
+            self.start_update_apply(tag, url);
+        } else if later {
+            self.update_popup = false;
+        }
     }
 
     fn window_new_instance(&mut self, ctx: &egui::Context) {

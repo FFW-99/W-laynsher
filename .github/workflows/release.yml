@@ -1,12 +1,10 @@
 name: Release
 
-# Релиз выходит сам: достаточно поднять `version` в crates/launcher/Cargo.toml и запушить в main.
-# Если тега для такой версии ещё нет, GitHub соберёт лаунчер, создаст тег vX.Y.Z и опубликует релиз.
-# Ручной вариант тоже работает: git tag v0.1.0 && git push origin v0.1.0
+# Релиз выходит сам: достаточно поднять <Version> в Directory.Build.props и запушить в main.
+# Если тега для такой версии ещё нет, GitHub соберёт программу, создаст тег vX.Y.Z и опубликует релиз.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -24,13 +22,9 @@ jobs:
         id: v
         shell: bash
         run: |
-          ver=$(grep -m1 '^version' crates/launcher/Cargo.toml | cut -d'"' -f2)
+          ver=$(grep -oPm1 '(?<=<Version>)[^<]+' Directory.Build.props)
           echo "tag=v$ver" >> "$GITHUB_OUTPUT"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          elif git ls-remote --exit-code --tags origin "refs/tags/v$ver" >/dev/null 2>&1; then
+          if git ls-remote --exit-code --tags origin "refs/tags/v$ver" >/dev/null 2>&1; then
             echo "Тег v$ver уже есть, релиз не нужен"
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
@@ -40,77 +34,28 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            asset: w-launcher-windows.zip
-            exe: w-launcher.exe
-            installer: w-installer.exe
-            installer_asset: w-Launcher-Setup.exe
-          - os: ubuntu-latest
-            asset: w-launcher-linux.zip
-            exe: w-launcher
-            installer: w-installer
-            installer_asset: w-Launcher-Setup-linux
-          - os: macos-latest
-            asset: w-launcher-macos.zip
-            exe: w-launcher
-            installer: w-installer
-            installer_asset: w-Launcher-Setup-macos
-    runs-on: ${{ matrix.os }}
-    env:
-      WLAUNCHER_REPO: ${{ github.repository }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Лаунчер сравнивает тег релиза со своей версией. Если они разойдутся, он будет
-      # бесконечно предлагать «обновиться», поэтому такой релиз не выпускаем.
-      - name: Check tag matches version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          ver=$(grep -m1 '^version' crates/launcher/Cargo.toml | cut -d'"' -f2)
-          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
-            echo "Тег $GITHUB_REF_NAME не совпадает с версией лаунчера v$ver в crates/launcher/Cargo.toml"
-            exit 1
-          fi
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libssl-dev pkg-config
-
       - name: Build
-        run: cargo build --release --workspace
+        shell: pwsh
+        run: |
+          dotnet build src/WLauncher.App/WLauncher.App.csproj -c Release -o out/app
+          dotnet build src/WLauncher.Installer/WLauncher.Installer.csproj -c Release -o out/installer
 
-      - name: Test
-        run: cargo test --release --workspace
-
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path target/release/${{ matrix.exe }}, LICENSE, NOTICE.md -DestinationPath dist/${{ matrix.asset }} -Force
-          Copy-Item target/release/${{ matrix.installer }} dist/${{ matrix.installer_asset }}
-
-      - name: Package (Unix)
-        if: runner.os != 'Windows'
-        run: |
-          mkdir -p dist
-          zip -q -j dist/${{ matrix.asset }} target/release/${{ matrix.exe }} LICENSE NOTICE.md
-          cp target/release/${{ matrix.installer }} dist/${{ matrix.installer_asset }}
+          Copy-Item LICENSE, NOTICE.md out/app/
+          Compress-Archive -Path out/app/* -DestinationPath dist/w-launcher-windows.zip -Force
+          Copy-Item out/installer/w-Launcher-Setup.exe dist/w-Launcher-Setup.exe
 
       - name: Keep build files (manual runs)
         uses: actions/upload-artifact@v4
         with:
-          name: build-${{ matrix.os }}
+          name: build-windows
           path: dist/*
 
       - name: Publish release

@@ -4,6 +4,11 @@
 
 Автор: **FFW**. Репозиторий: https://github.com/FFW-99/W-laynsher
 
+## [⬇ Скачать w-Launcher для Windows](https://github.com/FFW-99/W-laynsher/releases/latest/download/w-Launcher-Setup.exe)
+
+Скачай файл, запусти, нажми «Установить». Дальше лаунчер обновляется сам.
+
+
 **Что умеет**
 
 - Любые версии Java Edition (релизы, снапшоты, старые) с серверов Mojang, проверка SHA1, параллельная загрузка

@@ -13,13 +13,28 @@ namespace WLauncher.Installer
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.ThreadException += (s, e) => Fail("Установщик: ошибка", e.Exception.ToString());
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 Fail("Установщик: ошибка", e.ExceptionObject == null ? "неизвестная ошибка" : e.ExceptionObject.ToString());
             try
             {
+                // Если лаунчер уже установлен, не ставим заново, а сразу открываем его (он сам обновится).
+                // Принудительная переустановка: w-Launcher-Setup.exe --reinstall
+                string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "w-Launcher", "w-launcher.exe");
+                if (Array.IndexOf(args, "--reinstall") < 0 && File.Exists(installed))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(installed) { WorkingDirectory = Path.GetDirectoryName(installed) });
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Fail("Не удалось открыть установленный лаунчер", ex.Message);
+                    }
+                }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new InstallerForm());

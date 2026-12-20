@@ -1,0 +1,148 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace WLauncher.Core.Update
+{
+    /// <summary>Найденное обновление: тег релиза и ссылка на ZIP.</summary>
+    public sealed class UpdateInfo
+    {
+        public string Tag;
+        public string Url;
+    }
+
+    /// <summary>Автообновление через GitHub Releases.</summary>
+    public static class Updater
+    {
+        public const string Repo = "FFW-99/W-laynsher";
+        public const string AssetName = "w-launcher-windows.zip";
+        public static readonly TimeSpan Interval = TimeSpan.FromHours(24);
+
+        /// <summary>Через сколько повторить проверку после неудачи: первый повтор сразу, потом 1, 2, 4... минут, не больше часа.</summary>
+        public static TimeSpan RetryDelay(int failures)
+        {
+            if (failures <= 1) return TimeSpan.FromSeconds(3);
+            double seconds = Math.Min(3600, 60 * Math.Pow(2, Math.Min(6, failures - 2)));
+            return TimeSpan.FromSeconds(seconds);
+        }
+
+        private static Version Norm(Version v)
+        {
+            return new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
+        }
+
+        /// <summary>Новее ли версия из тега (например, v0.2.1) текущей.</summary>
+        public static bool IsNewer(string remoteTag, Version local)
+        {
+            string t = (remoteTag ?? "").Trim().TrimStart('v', 'V');
+            Version r;
+            if (!Version.TryParse(t, out r)) return false;
+            return Norm(r) > Norm(local);
+        }
+
+        private static void PrepareNetwork()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        }
+
+        private static WebClient NewClient()
+        {
+            var wc = new WebClient();
+            wc.Headers[HttpRequestHeader.UserAgent] = "w-Launcher";
+            wc.Encoding = Encoding.UTF8;
+            return wc;
+        }
+
+        /// <summary>Спрашивает GitHub о последнем релизе. Вернёт null, если новой версии нет.</summary>
+        public static async Task<UpdateInfo> CheckAsync(Version current)
+        {
+            PrepareNetwork();
+            string json;
+            using (WebClient wc = NewClient())
+            {
+                json = await wc.DownloadStringTaskAsync("https://api.github.com/repos/" + Repo + "/releases/latest");
+            }
+            var release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            object tagObj;
+            if (!release.TryGetValue("tag_name", out tagObj)) return null;
+            string tag = tagObj as string;
+            if (tag == null || !IsNewer(tag, current)) return null;
+
+            object assetsObj;
+            if (!release.TryGetValue("assets", out assetsObj)) return null;
+            var assets = assetsObj as IEnumerable;
+            if (assets == null) return null;
+            foreach (object item in assets)
+            {
+                var asset = item as Dictionary<string, object>;
+                if (asset == null) continue;
+                object name, url;
+                if (asset.TryGetValue("name", out name) && (name as string) == AssetName
+                    && asset.TryGetValue("browser_download_url", out url))
+                {
+                    return new UpdateInfo { Tag = tag, Url = url as string };
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Скачивает архив и распаковывает поверх программы. Запущенные файлы переименовываются в .old.</summary>
+        public static async Task ApplyAsync(UpdateInfo info, string installDir)
+        {
+            PrepareNetwork();
+            string zip = Path.Combine(Path.GetTempPath(), "w-launcher-update.zip");
+            using (WebClient wc = NewClient())
+            {
+                await wc.DownloadFileTaskAsync(new Uri(info.Url), zip);
+            }
+            await Task.Run(() => Extract(zip, installDir));
+            try { File.Delete(zip); } catch { }
+        }
+
+        private static void Extract(string zip, string dir)
+        {
+            string root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (ZipArchive archive = ZipFile.OpenRead(zip))
+            {
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
+                    if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Небезопасный путь в архиве обновления: " + entry.FullName);
+                    if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
+                    {
+                        Directory.CreateDirectory(target);
+                        continue;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    if (File.Exists(target))
+                    {
+                        string old = target + ".old";
+                        if (File.Exists(old)) File.Delete(old);
+                        File.Move(target, old);
+                    }
+                    entry.ExtractToFile(target, true);
+                }
+            }
+        }
+
+        /// <summary>Удаляет файлы .old, оставшиеся после прошлого обновления.</summary>
+        public static void CleanupOld(string dir)
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*.old", SearchOption.AllDirectories))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+            }
+            catch { }
+        }
+    }
+}

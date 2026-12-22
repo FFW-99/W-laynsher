@@ -52,6 +52,14 @@ jobs:
           Compress-Archive -Path out/app/* -DestinationPath dist/w-launcher-windows.zip -Force
           Copy-Item out/installer/w-Launcher-Setup.exe dist/w-Launcher-Setup.exe
 
+      - name: MSI installer
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -arch x64 -d Version=$ver -d AppDir=out/app -sice ICE38 -sice ICE64 -sice ICE91 -o dist/w-Launcher-Setup.msi
+          if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+
       - name: Keep build files (manual runs)
         uses: actions/upload-artifact@v4
         with:

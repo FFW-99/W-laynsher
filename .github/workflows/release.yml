@@ -60,7 +60,7 @@ jobs:
           $tool = dotnet tool install --global wix --version 5.0.2 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix install: $($tool -replace '\r?\n',' | ')"; exit 1 }
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -arch x64 -d Version=$ver -d AppDir=out/app -sice ICE38 -sice ICE64 -sice ICE91 -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
+          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -arch x64 -d Version=$ver -d AppDir=out/app -sval -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix build: $($out -replace '\r?\n',' | ')"; exit 1 }
 

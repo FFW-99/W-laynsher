@@ -37,7 +37,7 @@
     </ComponentGroup>
 
     <!-- Галочки в мастере: основной набор обязателен, ярлыки можно отключить. -->
-    <Feature Id="Main" Title="w-Launcher" Description="Сам лаунчер (обязательно)" Level="1" Absent="disallow" AllowAdvertise="no">
+    <Feature Id="Main" Title="w-Launcher" Description="Сам лаунчер (обязательно)" Level="1" AllowAbsent="no" AllowAdvertise="no">
       <ComponentGroupRef Id="AppFiles" />
     </Feature>
     <Feature Id="MenuShortcutFeature" Title="Ярлык в меню «Пуск»" Level="1" AllowAdvertise="no">

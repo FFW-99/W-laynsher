@@ -209,7 +209,15 @@ namespace WLauncher.App
         {
             // После обновления новый файл лежит под прежним именем, старый переименован в .old.
             string exe = Path.Combine(BaseDir, "w-launcher.exe");
-            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir });
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir, UseShellExecute = false });
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "Не удалось перезапустить: " + ex.Message + " Откройте w-launcher.exe вручную.";
+                return;
+            }
             Application.Current.Shutdown();
         }
 

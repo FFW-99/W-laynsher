@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -27,12 +28,12 @@ namespace WLauncher.Installer
                 {
                     try
                     {
-                        Process.Start(new ProcessStartInfo(installed) { WorkingDirectory = Path.GetDirectoryName(installed) });
+                        Process.Start(new ProcessStartInfo(installed) { WorkingDirectory = Path.GetDirectoryName(installed), UseShellExecute = false });
                         return;
                     }
                     catch (Exception ex)
                     {
-                        Fail("Не удалось открыть установленный лаунчер", ex.Message);
+                        Fail("Не удалось открыть установленный лаунчер", Describe(ex));
                     }
                 }
                 Application.EnableVisualStyles();
@@ -43,6 +44,13 @@ namespace WLauncher.Installer
             {
                 Fail("Установщик не запустился", ex.ToString());
             }
+        }
+
+        /// <summary>Сообщение об ошибке с кодом Windows и типом: так видно, что именно отказало.</summary>
+        internal static string Describe(Exception ex)
+        {
+            var w = ex as Win32Exception;
+            return ex.Message + (w != null ? " (код Windows " + w.NativeErrorCode + ")" : "") + " [" + ex.GetType().Name + "]";
         }
 
         internal static void Fail(string title, string text)
@@ -139,6 +147,8 @@ namespace WLauncher.Installer
             }
             _install.Enabled = false;
             string zip = Path.Combine(Path.GetTempPath(), "w-launcher-install.zip");
+            string step = "загрузка";
+            var warnings = new System.Collections.Generic.List<string>();
             try
             {
                 Status("Загрузка…");
@@ -157,29 +167,52 @@ namespace WLauncher.Installer
                     }
                 }
 
+                step = "распаковка в папку " + dir;
                 Status("Распаковка…");
                 _progress.Value = 0;
                 await Task.Run(() => Extract(zip, dir, (i, total) => BeginInvoke((Action)(() => _progress.Value = Math.Min(100, i * 100 / Math.Max(1, total))))));
 
                 string exe = Path.Combine(dir, "w-launcher.exe");
                 if (!File.Exists(exe)) throw new FileNotFoundException("В архиве нет w-launcher.exe", exe);
-
-                if (_desktop.Checked)
-                    ShortcutMaker.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "w-Launcher.lnk"), exe, dir, "w-Launcher");
-                if (_menu.Checked)
-                    ShortcutMaker.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "w-Launcher.lnk"), exe, dir, "w-Launcher");
-
                 try { File.Delete(zip); } catch { }
                 _progress.Value = 100;
+
+                // Ярлыки: если не вышло, установка всё равно считается удавшейся.
+                step = "ярлыки";
+                try
+                {
+                    if (_desktop.Checked)
+                        ShortcutMaker.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "w-Launcher.lnk"), exe, dir, "w-Launcher");
+                    if (_menu.Checked)
+                        ShortcutMaker.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "w-Launcher.lnk"), exe, dir, "w-Launcher");
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add("Не удалось создать ярлык: " + Program.Describe(ex));
+                }
+
                 Status("Готово.");
-                if (_run.Checked) Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir });
-                MessageBox.Show("w-Launcher установлен:\n" + dir, "w-Launcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (_run.Checked)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir, UseShellExecute = false });
+                    }
+                    catch (Exception ex)
+                    {
+                        warnings.Add("Лаунчер установлен, но Windows не дала его запустить: " + Program.Describe(ex)
+                            + "\nСкорее всего, файл заблокировал антивирус (Защитник Windows). Файл лежит здесь: " + exe);
+                    }
+                }
+                string message = "w-Launcher установлен:\n" + dir;
+                if (warnings.Count > 0) message += "\n\n" + string.Join("\n\n", warnings);
+                MessageBox.Show(message, "w-Launcher", MessageBoxButtons.OK, warnings.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
                 Close();
             }
             catch (Exception ex)
             {
                 Status("Ошибка установки.");
-                Program.Fail("Не удалось установить", ex.Message);
+                Program.Fail("Не удалось установить (шаг: " + step + ")", Program.Describe(ex));
                 _install.Enabled = true;
             }
         }

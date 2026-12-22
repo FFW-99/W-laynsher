@@ -1,6 +1,6 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <!-- MSI-установщик: ставится в %LOCALAPPDATA%\w-Launcher без прав администратора, лаунчер вшит внутрь, ничего не скачивается. -->
-  <Package Name="w-Launcher" Manufacturer="FFW" Version="$(Version)" UpgradeCode="0272B05A-CA41-40E8-95A4-A5C9C4A29E85" Scope="perUser" Language="1033">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- MSI-установщик с мастером: ставится в %LOCALAPPDATA%\w-Launcher без прав администратора, лаунчер вшит внутрь, ничего не скачивается. -->
+  <Package Name="w-Launcher" Manufacturer="FFW" Version="$(Version)" UpgradeCode="0272B05A-CA41-40E8-95A4-A5C9C4A29E85" Scope="perUser" Language="1049">
     <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия w-Launcher." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -22,26 +22,41 @@
       </Component>
     </ComponentGroup>
 
-    <ComponentGroup Id="Shortcuts">
+    <ComponentGroup Id="MenuShortcuts">
       <Component Id="MenuShortcutComponent" Guid="945D76F7-5278-44E8-8742-C9A4EC4ACC46" Directory="ProgramMenuFolder">
         <Shortcut Id="MenuShortcut" Name="w-Launcher" Target="[INSTALLFOLDER]w-launcher.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FFW\w-Launcher" Name="menu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="DesktopShortcuts">
       <Component Id="DesktopShortcutComponent" Guid="BD0B36E0-E0AF-4853-A533-883714BCD03C" Directory="DesktopFolder">
         <Shortcut Id="DesktopShortcut" Name="w-Launcher" Target="[INSTALLFOLDER]w-launcher.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FFW\w-Launcher" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
-    <Feature Id="Main" Title="w-Launcher" Level="1">
+    <!-- Галочки в мастере: основной набор обязателен, ярлыки можно отключить. -->
+    <Feature Id="Main" Title="w-Launcher" Description="Сам лаунчер (обязательно)" Level="1" Absent="disallow" AllowAdvertise="no">
       <ComponentGroupRef Id="AppFiles" />
-      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+    <Feature Id="MenuShortcutFeature" Title="Ярлык в меню «Пуск»" Level="1" AllowAdvertise="no">
+      <ComponentGroupRef Id="MenuShortcuts" />
+    </Feature>
+    <Feature Id="DesktopShortcutFeature" Title="Ярлык на рабочем столе" Level="1" AllowAdvertise="no">
+      <ComponentGroupRef Id="DesktopShortcuts" />
     </Feature>
 
-    <!-- Запуск лаунчера после установки (только если установка с окном, не тихая). -->
-    <CustomAction Id="LaunchApp" FileRef="WLauncherExe" ExeCommand="" Return="asyncNoWait" />
-    <InstallExecuteSequence>
-      <Custom Action="LaunchApp" After="InstallFinalize" Condition="NOT Installed AND UILevel &gt; 2" />
-    </InstallExecuteSequence>
+    <WixVariable Id="WixUILicenseRtf" Value="$(LicenseFile)" />
+
+    <!-- Запуск после установки: галочка на последнем экране мастера. -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Запустить w-Launcher" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchApplication" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]w-launcher.exe&quot;" Return="asyncNoWait" />
+
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
   </Package>
 </Wix>

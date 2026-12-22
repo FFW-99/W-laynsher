@@ -59,8 +59,10 @@ jobs:
           # Текст ошибок выводим как аннотации, чтобы их было видно без скачивания логов.
           $tool = dotnet tool install --global wix --version 5.0.2 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix install: $($tool -replace '\r?\n',' | ')"; exit 1 }
+          $ext = & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/5.0.2 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix extension: $($ext -replace '\r?\n',' | ')"; exit 1 }
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -arch x64 -d Version=$ver -d AppDir=out/app -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
+          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -ext WixToolset.UI.wixext -culture ru-RU -arch x64 -d Version=$ver -d AppDir=out/app -d LicenseFile=installer/license.rtf -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix build: $($out -replace '\r?\n',' | ')"; exit 1 }
           Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue

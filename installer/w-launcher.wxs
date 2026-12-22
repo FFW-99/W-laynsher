@@ -11,7 +11,7 @@
     <StandardDirectory Id="DesktopFolder" />
 
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
-      <Component Id="AppComponent">
+      <Component Id="AppComponent" Guid="378167E6-DE8D-435D-9D1D-B9E6F82E2432">
         <File Id="WLauncherExe" Source="$(AppDir)\w-launcher.exe" />
         <File Id="WLauncherConfig" Source="$(AppDir)\w-launcher.exe.config" />
         <File Id="WLauncherCore" Source="$(AppDir)\WLauncher.Core.dll" />
@@ -23,11 +23,11 @@
     </ComponentGroup>
 
     <ComponentGroup Id="Shortcuts">
-      <Component Id="MenuShortcutComponent" Directory="ProgramMenuFolder">
+      <Component Id="MenuShortcutComponent" Guid="945D76F7-5278-44E8-8742-C9A4EC4ACC46" Directory="ProgramMenuFolder">
         <Shortcut Id="MenuShortcut" Name="w-Launcher" Target="[INSTALLFOLDER]w-launcher.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FFW\w-Launcher" Name="menu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
-      <Component Id="DesktopShortcutComponent" Directory="DesktopFolder">
+      <Component Id="DesktopShortcutComponent" Guid="BD0B36E0-E0AF-4853-A533-883714BCD03C" Directory="DesktopFolder">
         <Shortcut Id="DesktopShortcut" Name="w-Launcher" Target="[INSTALLFOLDER]w-launcher.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FFW\w-Launcher" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>

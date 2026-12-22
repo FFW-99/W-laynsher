@@ -63,6 +63,7 @@ jobs:
           $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -arch x64 -d Version=$ver -d AppDir=out/app -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix build: $($out -replace '\r?\n',' | ')"; exit 1 }
+          Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue
 
       - name: Keep build files (manual runs)
         uses: actions/upload-artifact@v4

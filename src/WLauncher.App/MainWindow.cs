@@ -66,6 +66,8 @@ namespace WLauncher.App
         private readonly Button _playButton = Theme.Button("ИГРАТЬ", Theme.Green, Theme.GreenHover, 26);
         private readonly TextBlock _nickPreview = Theme.Label("", 18, Theme.Text, true);
         private readonly TextBlock _headNick = Theme.Label("", 13, Theme.Text);
+        private readonly ContentControl _faceSide = new ContentControl { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly ContentControl _faceSettings = new ContentControl { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         private bool _loading = true;
         private enum Mode { None, Installing, Running }
         private Mode _mode = Mode.None;
@@ -155,8 +157,11 @@ namespace WLauncher.App
             var head = new StackPanel { Margin = new Thickness(16, 14, 16, 12) };
             head.Children.Add(Theme.Label("W-Launcher", 24, Theme.Accent, true));
             head.Children.Add(Theme.Label("Версия " + VersionText, 12, Theme.TextDim));
-            _headNick.Margin = new Thickness(0, 6, 0, 0);
-            head.Children.Add(_headNick);
+            var nickRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            nickRow.Children.Add(_faceSide);
+            _headNick.VerticalAlignment = VerticalAlignment.Center;
+            nickRow.Children.Add(_headNick);
+            head.Children.Add(nickRow);
             DockPanel.SetDock(head, Dock.Top);
             side.Children.Add(head);
 
@@ -271,8 +276,11 @@ namespace WLauncher.App
             _nick.LostFocus += (s, e) => SaveNick();
             _nick.TextChanged += (s, e) => FillColored(_nickPreview, _nick.Text);
             _settingsPanel.Children.Add(_nick);
-            _nickPreview.Margin = new Thickness(0, 4, 0, 4);
-            _settingsPanel.Children.Add(_nickPreview);
+            var previewRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 4) };
+            previewRow.Children.Add(_faceSettings);
+            _nickPreview.VerticalAlignment = VerticalAlignment.Center;
+            previewRow.Children.Add(_nickPreview);
+            _settingsPanel.Children.Add(previewRow);
             _nickHint.Text = NickHintText;
             _settingsPanel.Children.Add(_nickHint);
             FillColored(_nickPreview, _nick.Text);
@@ -379,6 +387,7 @@ namespace WLauncher.App
                 _stats.Text = "Наиграно: " + FormatTime(inst.PlaySeconds) + "\nЗапусков: " + inst.Launches + "\nПоследний запуск: " + last;
             }
             RefreshPlay();
+            RefreshFaces();
         }
 
         private void NewInstance()
@@ -462,8 +471,23 @@ namespace WLauncher.App
             return inst.Loader + " " + (string.IsNullOrEmpty(inst.LoaderVersion) ? "(последняя версия)" : inst.LoaderVersion);
         }
 
+        private string EffectiveSkin()
+        {
+            Instance i = Selected;
+            if (i != null && !string.IsNullOrEmpty(i.SkinFile)) return i.SkinFile;
+            return _store.Data.Settings.SkinFile;
+        }
+
+        private void RefreshFaces()
+        {
+            string skin = EffectiveSkin();
+            _faceSide.Content = SkinHead.Create(skin, 32);
+            _faceSettings.Content = SkinHead.Create(_store.Data.Settings.SkinFile, 40);
+        }
+
         private void ShowSkin()
         {
+            RefreshFaces();
             string f = _store.Data.Settings.SkinFile;
             if (!string.IsNullOrEmpty(f) && File.Exists(f))
             {

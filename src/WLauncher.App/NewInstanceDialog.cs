@@ -18,6 +18,7 @@ namespace WLauncher.App
         private readonly ListBox _versions = Theme.List();
         private readonly TextBlock _message = Theme.Label("Загружаю список версий…", 13, Theme.TextDim);
         private readonly Button _create = Theme.Button("Создать", Theme.Green, Theme.GreenHover);
+        private readonly ComboBox _loader = new ComboBox { Margin = new Thickness(0, 4, 0, 12) };
         private List<VersionEntry> _all = new List<VersionEntry>();
 
         public Instance Result { get; private set; }
@@ -28,7 +29,7 @@ namespace WLauncher.App
             Owner = owner;
             Title = "Новая сборка";
             Width = 460;
-            Height = 560;
+            Height = 620;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Theme.Background;
@@ -37,6 +38,11 @@ namespace WLauncher.App
             root.Children.Add(Theme.Label("Название", 13, Theme.TextDim));
             _name.Margin = new Thickness(0, 4, 0, 12);
             root.Children.Add(_name);
+
+            root.Children.Add(Theme.Label("Загрузчик модов (Forge и NeoForge появятся позже)", 13, Theme.TextDim));
+            foreach (string l in LoaderService.Available) _loader.Items.Add(l);
+            _loader.SelectedIndex = 0;
+            root.Children.Add(_loader);
 
             root.Children.Add(Theme.Label("Версия Minecraft", 13, Theme.TextDim));
             _filter.Margin = new Thickness(0, 4, 0, 6);
@@ -50,7 +56,7 @@ namespace WLauncher.App
             _snapshots.Unchecked += (s, e) => Fill();
             root.Children.Add(_snapshots);
 
-            _versions.Height = 270;
+            _versions.Height = 250;
             _versions.SelectionChanged += (s, e) =>
             {
                 var v = _versions.SelectedItem as ListBoxItem;
@@ -125,7 +131,8 @@ namespace WLauncher.App
             {
                 Id = Guid.NewGuid().ToString("N").Substring(0, 8),
                 Name = name,
-                Version = version
+                Version = version,
+                Loader = (string)_loader.SelectedItem ?? "Vanilla"
             };
             DialogResult = true;
         }

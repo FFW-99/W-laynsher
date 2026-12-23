@@ -3,14 +3,17 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WLauncher.Core.Data;
 using WLauncher.Core.Game;
+using WLauncher.Core.Nick;
 using WLauncher.Core.Update;
 
 namespace WLauncher.App
@@ -18,7 +21,6 @@ namespace WLauncher.App
     internal sealed class MainWindow : Window
     {
         private static readonly string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
-        private static readonly Regex NickRegex = new Regex("^[A-Za-z0-9_]{3,16}$");
 
         private readonly Version _current = Assembly.GetExecutingAssembly().GetName().Version;
         private readonly DataStore _store = new DataStore();
@@ -56,8 +58,15 @@ namespace WLauncher.App
         private readonly TextBlock _status = Theme.Label("Готово.", 13, Theme.TextDim);
         private readonly ProgressBar _progress = new ProgressBar { Height = 10, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed };
         private readonly Button _playButton = Theme.Button("ИГРАТЬ", Theme.Green, Theme.GreenHover, 26);
+        private readonly TextBlock _nickPreview = Theme.Label("", 18, Theme.Text, true);
+        private readonly TextBlock _headNick = Theme.Label("", 13, Theme.Text);
         private bool _loading = true;
-        private bool _playing;
+        private enum Mode { None, Installing, Running }
+        private Mode _mode = Mode.None;
+        private string _busyId;
+        private CancellationTokenSource _cts;
+        private System.Windows.Forms.NotifyIcon _tray;
+        private bool _exiting;
 
         private string VersionText { get { return _current.Major + "." + _current.Minor + "." + _current.Build; } }
 
@@ -81,6 +90,8 @@ namespace WLauncher.App
             MinHeight = 600;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Theme.Background;
+            try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/icon.png", UriKind.Absolute)); } catch { }
+            Closing += OnClosing;
 
             _store.Load();
             BuildUi();
@@ -134,6 +145,8 @@ namespace WLauncher.App
             var head = new StackPanel { Margin = new Thickness(16, 14, 16, 12) };
             head.Children.Add(Theme.Label("w-Launcher", 24, Theme.Accent, true));
             head.Children.Add(Theme.Label("Версия " + VersionText, 12, Theme.TextDim));
+            _headNick.Margin = new Thickness(0, 6, 0, 0);
+            head.Children.Add(_headNick);
             DockPanel.SetDock(head, Dock.Top);
             side.Children.Add(head);
 
@@ -195,7 +208,7 @@ namespace WLauncher.App
             barGrid.Children.Add(left);
             _playButton.Width = 240;
             _playButton.Height = 60;
-            _playButton.Click += async (s, e) => await PlayAsync();
+            _playButton.Click += async (s, e) => await ActionAsync();
             Grid.SetColumn(_playButton, 1);
             barGrid.Children.Add(_playButton);
             bar.Child = barGrid;
@@ -228,9 +241,14 @@ namespace WLauncher.App
             _nick.Margin = new Thickness(0, 4, 0, 4);
             _nick.Text = _store.Data.Settings.Nickname;
             _nick.LostFocus += (s, e) => SaveNick();
+            _nick.TextChanged += (s, e) => FillColored(_nickPreview, _nick.Text);
             _settingsPanel.Children.Add(_nick);
-            _nickHint.Text = "3–16 символов: латиница, цифры и «_». Вход через Microsoft появится позже.";
+            _nickPreview.Margin = new Thickness(0, 4, 0, 4);
+            _settingsPanel.Children.Add(_nickPreview);
+            _nickHint.Text = NickHintText;
             _settingsPanel.Children.Add(_nickHint);
+            FillColored(_nickPreview, _nick.Text);
+            FillColored(_headNick, _store.Data.Settings.Nickname);
 
             var ramTitle = Theme.Label("Оперативная память для игры", 14, Theme.TextDim);
             ramTitle.Margin = new Thickness(0, 24, 0, 4);
@@ -269,7 +287,7 @@ namespace WLauncher.App
             {
                 var text = new StackPanel();
                 text.Children.Add(Theme.Label(inst.Name, 15, Theme.Text, true));
-                text.Children.Add(Theme.Label(inst.Version + "   •   " + FormatTime(inst.PlaySeconds), 12, Theme.TextDim));
+                text.Children.Add(Theme.Label(inst.Version + " • " + LoaderText(inst) + " • " + (inst.Installed ? FormatTime(inst.PlaySeconds) : "не установлена"), 12, Theme.TextDim));
                 var item = new ListBoxItem { Content = text, Tag = inst.Id, Padding = new Thickness(8, 6, 8, 6) };
                 _list.Items.Add(item);
                 if (inst.Id == selectedId) toSelect = item;
@@ -299,13 +317,13 @@ namespace WLauncher.App
             if (has)
             {
                 _instName.Text = inst.Name;
-                _instInfo.Text = "Minecraft " + inst.Version + "   •   " + inst.Loader;
+                _instInfo.Text = "Minecraft " + inst.Version + "   •   " + LoaderText(inst) + (inst.Installed ? "" : "   •   не установлена");
                 string last = inst.LastPlayedUnix > 0
                     ? DateTimeOffset.FromUnixTimeSeconds(inst.LastPlayedUnix).LocalDateTime.ToString("dd.MM.yyyy HH:mm")
                     : "ещё не запускалась";
                 _stats.Text = "Наиграно: " + FormatTime(inst.PlaySeconds) + "\nЗапусков: " + inst.Launches + "\nПоследний запуск: " + last;
             }
-            _playButton.IsEnabled = has && !_playing;
+            RefreshPlay();
         }
 
         private void NewInstance()
@@ -329,7 +347,7 @@ namespace WLauncher.App
         private void DeleteSelected()
         {
             Instance inst = Selected;
-            if (inst == null || _playing) return;
+            if (inst == null || _busyId == inst.Id) return;
             MessageBoxResult r = MessageBox.Show(this,
                 "Удалить сборку «" + inst.Name + "»?\n\nВместе с ней удалятся её файлы (миры, моды, настройки игры). Это нельзя отменить.",
                 "Удаление сборки", MessageBoxButton.YesNo, MessageBoxImage.Warning);
@@ -354,18 +372,39 @@ namespace WLauncher.App
             ShowSelected();
         }
 
+        private const string NickHintText = "Видимая часть 3–16 символов: латиница, цифры и «_». Цвет: [red]Ник, [#ff8800]Ник; градиент — коды [#rrggbb] перед буквами; [] — сброс.";
+
         private void SaveNick()
         {
-            string nick = (_nick.Text ?? "").Trim();
-            if (!NickRegex.IsMatch(nick))
+            string raw = (_nick.Text ?? "").Trim();
+            string plain = NickFormat.Strip(raw);
+            if (!NickFormat.IsValidPlain(plain))
             {
-                _nickHint.Text = "Ник не подходит: нужно 3–16 символов, латиница, цифры и «_». Оставлен «" + _store.Data.Settings.Nickname + "».";
+                _nickHint.Text = "Ник не подходит: видимый текст должен быть 3–16 символов (латиница, цифры, «_»). Оставлен прежний.";
                 _nick.Text = _store.Data.Settings.Nickname;
                 return;
             }
-            _store.Data.Settings.Nickname = nick;
-            _nickHint.Text = "3–16 символов: латиница, цифры и «_». Вход через Microsoft появится позже.";
+            _store.Data.Settings.Nickname = raw;
+            _nickHint.Text = NickHintText;
+            FillColored(_headNick, raw);
             SaveData();
+        }
+
+        private static void FillColored(TextBlock tb, string raw)
+        {
+            tb.Inlines.Clear();
+            foreach (NickSegment seg in NickFormat.Parse(raw))
+            {
+                var run = new Run(seg.Text);
+                if (seg.Color != null) run.Foreground = Theme.Brush(seg.Color);
+                tb.Inlines.Add(run);
+            }
+        }
+
+        private static string LoaderText(Instance inst)
+        {
+            if (string.IsNullOrEmpty(inst.Loader) || inst.Loader == "Vanilla") return "Vanilla";
+            return inst.Loader + " " + (string.IsNullOrEmpty(inst.LoaderVersion) ? "(последняя версия)" : inst.LoaderVersion);
         }
 
         private void SaveData()
@@ -383,47 +422,131 @@ namespace WLauncher.App
             return seconds > 0 ? "меньше минуты" : "0 мин";
         }
 
-        // ---------- Запуск игры ----------
+        // ---------- Установка и запуск игры ----------
 
-        private async Task PlayAsync()
+        private void RefreshPlay()
         {
             Instance inst = Selected;
-            if (inst == null || _playing) return;
+            bool has = inst != null;
+            _newButton.IsEnabled = true;
+            _deleteButton.IsEnabled = has && _busyId != inst.Id;
+            if (_mode == Mode.Installing && has && inst.Id == _busyId)
+            {
+                _playButton.Content = "ОСТАНОВИТЬ";
+                _playButton.IsEnabled = true;
+            }
+            else if (_mode != Mode.None)
+            {
+                _playButton.Content = _mode == Mode.Running ? "ИГРА ЗАПУЩЕНА" : "ИДЁТ ЗАГРУЗКА…";
+                _playButton.IsEnabled = false;
+            }
+            else
+            {
+                _playButton.Content = has && !inst.Installed ? "УСТАНОВИТЬ" : "ИГРАТЬ";
+                _playButton.IsEnabled = has;
+            }
+        }
+
+        private void Report(string text, int pct)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_mode != Mode.Installing && _mode != Mode.Running) return;
+                _status.Text = text;
+                _progress.IsIndeterminate = pct < 0;
+                if (pct >= 0) _progress.Value = pct;
+            }), DispatcherPriority.Background);
+        }
+
+        private async Task ActionAsync()
+        {
+            Instance inst = Selected;
+            if (inst == null) return;
+            if (_mode == Mode.Installing)
+            {
+                if (_cts != null) _cts.Cancel();
+                return;
+            }
+            if (_mode != Mode.None) return;
+            if (!inst.Installed) await InstallAsync(inst);
+            else await PlayAsync(inst);
+        }
+
+        private async Task InstallAsync(Instance inst)
+        {
+            _busyId = inst.Id;
+            _mode = Mode.Installing;
+            _cts = new CancellationTokenSource();
+            _progress.Value = 0;
+            _progress.Visibility = Visibility.Visible;
+            _status.Text = "Начинаю загрузку…";
+            RefreshPlay();
+            bool ok = false;
+            try
+            {
+                CancellationToken ct = _cts.Token;
+                await Task.Run(() => _game.InstallAsync(inst, Report, ct));
+                ok = true;
+                SaveData();
+                _status.Text = "«" + inst.Name + "» установлена. Можно играть.";
+            }
+            catch (OperationCanceledException)
+            {
+                SaveData();
+                _status.Text = "Загрузка остановлена. Нажмите «Установить» — продолжится с того же места.";
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "Не удалось установить: " + ex.Message;
+            }
+            finally
+            {
+                _mode = Mode.None;
+                _busyId = null;
+                _cts.Dispose();
+                _cts = null;
+                _progress.IsIndeterminate = false;
+                _progress.Visibility = Visibility.Collapsed;
+                _loading = true;
+                RebuildList();
+                _loading = false;
+                ShowSelected();
+            }
+            if (!IsVisible)
+            {
+                Notify(ok ? "Установка завершена: " + inst.Name : "Загрузка остановлена");
+                ExitApp();
+            }
+        }
+
+        private async Task PlayAsync(Instance inst)
+        {
             SaveNick();
-            if (!NickRegex.IsMatch(_store.Data.Settings.Nickname))
+            if (!NickFormat.IsValidPlain(NickFormat.Strip(_store.Data.Settings.Nickname)))
             {
                 _status.Text = "Задайте ник в «Настройках».";
                 return;
             }
-
-            _playing = true;
-            _playButton.IsEnabled = false;
-            _newButton.IsEnabled = false;
-            _deleteButton.IsEnabled = false;
+            _busyId = inst.Id;
+            _mode = Mode.Running;
             _progress.Value = 0;
             _progress.Visibility = Visibility.Visible;
             _status.Text = "Подготовка…";
+            RefreshPlay();
             try
             {
-                Process proc = await _game.PrepareAsync(inst, _store.Data.Settings, (text, pct) =>
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        _status.Text = text;
-                        _progress.Value = pct;
-                    })));
-
+                CancellationToken ct = CancellationToken.None;
+                Process proc = await Task.Run(() => _game.PrepareAsync(inst, _store.Data.Settings, Report, ct));
                 DateTime started = DateTime.UtcNow;
                 proc.EnableRaisingEvents = true;
                 proc.Exited += (s, e) => Dispatcher.BeginInvoke(new Action(() => OnGameExited(inst, started, proc)));
                 proc.Start();
-
                 inst.Launches++;
                 inst.LastPlayedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 SaveData();
                 ShowSelected();
                 _progress.Visibility = Visibility.Collapsed;
                 _status.Text = "Игра запущена.";
-                _playButton.Content = "ИГРА ЗАПУЩЕНА";
             }
             catch (Exception ex)
             {
@@ -447,16 +570,79 @@ namespace WLauncher.App
             RebuildList();
             _loading = false;
             ShowSelected();
+            if (!IsVisible) ExitApp();
         }
 
         private void FinishPlaying()
         {
-            _playing = false;
+            _mode = Mode.None;
+            _busyId = null;
             _progress.Visibility = Visibility.Collapsed;
-            _playButton.Content = "ИГРАТЬ";
-            _newButton.IsEnabled = true;
-            _deleteButton.IsEnabled = true;
-            _playButton.IsEnabled = Selected != null;
+            RefreshPlay();
+        }
+
+        // ---------- Фон и значок в трее ----------
+
+        private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_exiting || _mode == Mode.None)
+            {
+                DisposeTray();
+                return;
+            }
+            // Идёт загрузка или игра: не закрываем, а прячем в трей, работа продолжается.
+            e.Cancel = true;
+            EnsureTray();
+            Hide();
+            Notify(_mode == Mode.Installing
+                ? "Загрузка продолжается в фоне. Значок в трее — открыть или выйти."
+                : "Лаунчер свёрнут в трей, пока идёт игра.");
+        }
+
+        private void EnsureTray()
+        {
+            if (_tray != null) return;
+            var menu = new System.Windows.Forms.ContextMenuStrip();
+            menu.Items.Add("Открыть w-Launcher", null, (s, e) => ShowFromTray());
+            menu.Items.Add("Выйти", null, (s, e) => ExitApp());
+            _tray = new System.Windows.Forms.NotifyIcon
+            {
+                Text = "w-Launcher",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+            try { _tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); }
+            catch { _tray.Icon = System.Drawing.SystemIcons.Application; }
+            _tray.DoubleClick += (s, e) => ShowFromTray();
+        }
+
+        private void ShowFromTray()
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+        }
+
+        private void Notify(string text)
+        {
+            EnsureTray();
+            try { _tray.ShowBalloonTip(4000, "w-Launcher", text, System.Windows.Forms.ToolTipIcon.Info); } catch { }
+        }
+
+        private void DisposeTray()
+        {
+            if (_tray == null) return;
+            _tray.Visible = false;
+            _tray.Dispose();
+            _tray = null;
+        }
+
+        private void ExitApp()
+        {
+            _exiting = true;
+            if (_cts != null) _cts.Cancel();
+            DisposeTray();
+            Application.Current.Shutdown();
         }
 
         // ---------- Автообновление ----------
@@ -564,6 +750,8 @@ namespace WLauncher.App
                 _updateStatus.Text = "Не удалось перезапустить: " + ex.Message + " Откройте w-launcher.exe вручную.";
                 return;
             }
+            _exiting = true;
+            DisposeTray();
             Application.Current.Shutdown();
         }
 

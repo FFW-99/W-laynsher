@@ -11,6 +11,8 @@ namespace WLauncher.Core.Data
         public string Name { get; set; }
         public string Version { get; set; }
         public string Loader { get; set; } = "Vanilla";
+        public string LoaderVersion { get; set; }
+        public bool Installed { get; set; }
         public long PlaySeconds { get; set; }
         public int Launches { get; set; }
         public long LastPlayedUnix { get; set; }

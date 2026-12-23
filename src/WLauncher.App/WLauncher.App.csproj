@@ -7,7 +7,13 @@
     <RootNamespace>WLauncher.App</RootNamespace>
     <Description>w-Launcher: лаунчер Minecraft</Description>
     <ApplicationManifest>..\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Resource Include="..\..\assets\icon.png" Link="icon.png" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WLauncher.Core\WLauncher.Core.csproj" />
   </ItemGroup>

@@ -33,7 +33,6 @@ jobs:
 
   build:
     needs: check
-    if: needs.check.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,8 +40,17 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          dotnet build src/WLauncher.App/WLauncher.App.csproj -c Release -o out/app
-          dotnet build src/WLauncher.Installer/WLauncher.Installer.csproj -c Release -o out/installer
+          # Сборка идёт при каждом пуске в main (проверка), а публикуется релиз только при новой версии.
+          # Ошибки компиляции выводим аннотациями, чтобы их было видно без скачивания логов.
+          foreach ($proj in @(@("src/WLauncher.App/WLauncher.App.csproj", "out/app"), @("src/WLauncher.Installer/WLauncher.Installer.csproj", "out/installer"))) {
+            $out = dotnet build $proj[0] -c Release -o $proj[1] 2>&1 | Out-String
+            Write-Host $out
+            if ($LASTEXITCODE -ne 0) {
+              $errs = ($out -split "`n" | Where-Object { $_ -match "error" } | Select-Object -Unique | Select-Object -First 12) -join " | "
+              Write-Host "::error::build $($proj[0]): $errs"
+              exit 1
+            }
+          }
 
       - name: Package
         shell: pwsh

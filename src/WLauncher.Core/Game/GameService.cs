@@ -72,7 +72,7 @@ namespace WLauncher.Core.Game
         }
 
         /// <summary>Id версии, которую надо запускать (для Fabric/Quilt это профиль загрузчика).</summary>
-        private static async Task<string> ResolveVersionAsync(Instance inst, Action<string, int> progress, CancellationToken ct)
+        private async Task<string> ResolveVersionAsync(Instance inst, Action<string, int> progress, CancellationToken ct)
         {
             if (inst.Loader == "Vanilla" || string.IsNullOrEmpty(inst.Loader)) return inst.Version;
             if (string.IsNullOrEmpty(inst.LoaderVersion))

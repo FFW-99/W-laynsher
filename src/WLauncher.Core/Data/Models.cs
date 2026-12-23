@@ -13,6 +13,7 @@ namespace WLauncher.Core.Data
         public string Loader { get; set; } = "Vanilla";
         public string LoaderVersion { get; set; }
         public bool Installed { get; set; }
+        public string SkinFile { get; set; }
         public long PlaySeconds { get; set; }
         public int Launches { get; set; }
         public long LastPlayedUnix { get; set; }
@@ -23,6 +24,7 @@ namespace WLauncher.Core.Data
         public string Nickname { get; set; } = "Player";
         public int MaxRamMb { get; set; } = 4096;
         public string SelectedId { get; set; }
+        public string SkinFile { get; set; }
     }
 
     public sealed class LauncherData

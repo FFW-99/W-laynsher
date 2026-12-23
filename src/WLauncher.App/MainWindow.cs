@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Win32;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -42,8 +43,13 @@ namespace WLauncher.App
         // Интерфейс
         private readonly ListBox _list = Theme.List();
         private readonly Button _newButton = Theme.Button("+ Новая сборка", Theme.Green, Theme.GreenHover, 14);
-        private readonly Button _tabPlay = Theme.Button("Игра", Theme.Green, Theme.GreenHover, 14);
-        private readonly Button _tabSettings = Theme.Button("Настройки", Theme.Gray, Theme.GrayHover, 14);
+        private readonly Button _gear = Theme.Button("\u2699", Theme.Gray, Theme.GrayHover, 24, false);
+        private readonly ContentControl _instIcon = new ContentControl { Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _percentLabel = Theme.Label("", 20, Theme.Text, true);
+        private readonly Button _skinInst = Theme.Button("Скин для этой сборки…", Theme.Gray, Theme.GrayHover, 12, false);
+        private readonly Button _skinInstReset = Theme.Button("Сбросить скин сборки", Theme.Gray, Theme.GrayHover, 12, false);
+        private readonly Image _skinPreview = new Image { Width = 128, Height = 128, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6) };
+        private readonly TextBlock _skinInfo = Theme.Label("", 12, Theme.TextDim);
         private readonly StackPanel _playPanel = new StackPanel { Margin = new Thickness(28) };
         private readonly StackPanel _settingsPanel = new StackPanel { Margin = new Thickness(28), Visibility = Visibility.Collapsed };
         private readonly TextBlock _instName = Theme.Label("", 30, Theme.Text, true);
@@ -83,7 +89,7 @@ namespace WLauncher.App
 
         public MainWindow()
         {
-            Title = "w-Launcher";
+            Title = "W-Launcher";
             Width = 1100;
             Height = 680;
             MinWidth = 960;
@@ -107,6 +113,10 @@ namespace WLauncher.App
             Loaded += async (s, e) =>
             {
                 Updater.CleanupOld(BaseDir);
+                EnsureTray();
+                StartShowListener();
+                string exePath = Path.Combine(BaseDir, "w-launcher.exe");
+                await Task.Run(() => ShortcutRefresher.Refresh(exePath));
                 _versionsTask = _game.GetVersionsAsync();
                 // При каждом запуске сразу проверяем обновления, не дожидаясь суток.
                 await CheckAsync(false);
@@ -143,7 +153,7 @@ namespace WLauncher.App
             // Левая панель: библиотека сборок.
             var side = new DockPanel { Background = Theme.Panel };
             var head = new StackPanel { Margin = new Thickness(16, 14, 16, 12) };
-            head.Children.Add(Theme.Label("w-Launcher", 24, Theme.Accent, true));
+            head.Children.Add(Theme.Label("W-Launcher", 24, Theme.Accent, true));
             head.Children.Add(Theme.Label("Версия " + VersionText, 12, Theme.TextDim));
             _headNick.Margin = new Thickness(0, 6, 0, 0);
             head.Children.Add(_headNick);
@@ -173,14 +183,15 @@ namespace WLauncher.App
             var content = new Grid();
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 0) };
-            _tabPlay.Margin = new Thickness(0, 0, 8, 0);
-            _tabPlay.Click += (s, e) => ShowTab(false);
-            _tabSettings.Click += (s, e) => ShowTab(true);
-            tabs.Children.Add(_tabPlay);
-            tabs.Children.Add(_tabSettings);
-            Grid.SetRow(tabs, 0);
-            content.Children.Add(tabs);
+            var topBar = new DockPanel { Margin = new Thickness(20, 12, 20, 0), LastChildFill = false };
+            _gear.FontFamily = new FontFamily("Segoe UI Symbol");
+            _gear.Padding = new Thickness(10, 0, 10, 2);
+            _gear.ToolTip = "Настройки";
+            _gear.Click += (s, e) => ShowTab(_playPanel.Visibility == Visibility.Visible);
+            DockPanel.SetDock(_gear, Dock.Right);
+            topBar.Children.Add(_gear);
+            Grid.SetRow(topBar, 0);
+            content.Children.Add(topBar);
 
             BuildPlayPanel();
             BuildSettingsPanel();
@@ -199,6 +210,8 @@ namespace WLauncher.App
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 24, 0) };
+            left.Background = Brushes.Transparent;
+            left.MouseLeftButtonUp += (s, e) => ShowDetails();
             left.Children.Add(_status);
             _progress.Margin = new Thickness(0, 8, 0, 0);
             _progress.Foreground = Theme.Brush(Theme.Green);
@@ -206,6 +219,11 @@ namespace WLauncher.App
             _progress.BorderThickness = new Thickness(0);
             left.Children.Add(_progress);
             barGrid.Children.Add(left);
+            _percentLabel.VerticalAlignment = VerticalAlignment.Center;
+            _percentLabel.Margin = new Thickness(0, 0, 18, 0);
+            _percentLabel.HorizontalAlignment = HorizontalAlignment.Right;
+            _percentLabel.Visibility = Visibility.Collapsed;
+            barGrid.Children.Add(_percentLabel);
             _playButton.Width = 240;
             _playButton.Height = 60;
             _playButton.Click += async (s, e) => await ActionAsync();
@@ -226,9 +244,19 @@ namespace WLauncher.App
             _stats.Margin = new Thickness(0, 0, 0, 24);
             _deleteButton.HorizontalAlignment = HorizontalAlignment.Left;
             _deleteButton.Click += (s, e) => DeleteSelected();
-            _playPanel.Children.Add(_instName);
+            var title = new StackPanel { Orientation = Orientation.Horizontal };
+            title.Children.Add(_instIcon);
+            title.Children.Add(_instName);
+            _playPanel.Children.Add(title);
             _playPanel.Children.Add(_instInfo);
             _playPanel.Children.Add(_stats);
+            _skinInst.Click += (s, e) => PickSkin(true);
+            _skinInstReset.Click += (s, e) => { Instance i = Selected; if (i != null) { i.SkinFile = null; SaveData(); ShowSelected(); } };
+            var skinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            _skinInst.Margin = new Thickness(0, 0, 8, 0);
+            skinRow.Children.Add(_skinInst);
+            skinRow.Children.Add(_skinInstReset);
+            _playPanel.Children.Add(skinRow);
             _playPanel.Children.Add(_deleteButton);
             _playPanel.Children.Add(_empty);
         }
@@ -266,14 +294,30 @@ namespace WLauncher.App
             };
             _settingsPanel.Children.Add(_ram);
             _settingsPanel.Children.Add(_ramLabel);
+
+            var skinTitle = Theme.Label("Скин (во всех сборках)", 14, Theme.TextDim);
+            skinTitle.Margin = new Thickness(0, 24, 0, 4);
+            _settingsPanel.Children.Add(skinTitle);
+            var skinButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            var pick = Theme.Button("Выбрать PNG…", Theme.Gray, Theme.GrayHover, 12, false);
+            pick.Click += (s, e) => PickSkin(false);
+            var clear = Theme.Button("Убрать скин", Theme.Gray, Theme.GrayHover, 12, false);
+            clear.Margin = new Thickness(8, 0, 0, 0);
+            clear.Click += (s, e) => { _store.Data.Settings.SkinFile = null; SaveData(); ShowSkin(); };
+            skinButtons.Children.Add(pick);
+            skinButtons.Children.Add(clear);
+            _settingsPanel.Children.Add(skinButtons);
+            RenderOptions.SetBitmapScalingMode(_skinPreview, BitmapScalingMode.NearestNeighbor);
+            _settingsPanel.Children.Add(_skinPreview);
+            _settingsPanel.Children.Add(_skinInfo);
+            ShowSkin();
         }
 
         private void ShowTab(bool settings)
         {
             _playPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
             _settingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-            _tabPlay.Background = Theme.Brush(settings ? Theme.Gray : Theme.Green);
-            _tabSettings.Background = Theme.Brush(settings ? Theme.Green : Theme.Gray);
+            _gear.Background = Theme.Brush(settings ? Theme.Green : Theme.Gray);
         }
 
         // ---------- Библиотека сборок ----------
@@ -285,10 +329,15 @@ namespace WLauncher.App
             ListBoxItem toSelect = null;
             foreach (Instance inst in _store.Data.Instances)
             {
-                var text = new StackPanel();
+                var text = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
                 text.Children.Add(Theme.Label(inst.Name, 15, Theme.Text, true));
                 text.Children.Add(Theme.Label(inst.Version + " • " + LoaderText(inst) + " • " + (inst.Installed ? FormatTime(inst.PlaySeconds) : "не установлена"), 12, Theme.TextDim));
-                var item = new ListBoxItem { Content = text, Tag = inst.Id, Padding = new Thickness(8, 6, 8, 6) };
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                var ico = LoaderIcon.Create(inst.Loader, 30);
+                ico.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(ico);
+                row.Children.Add(text);
+                var item = new ListBoxItem { Content = row, Tag = inst.Id, Padding = new Thickness(8, 6, 8, 6) };
                 _list.Items.Add(item);
                 if (inst.Id == selectedId) toSelect = item;
             }
@@ -313,10 +362,16 @@ namespace WLauncher.App
             _instInfo.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _stats.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _deleteButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            _instIcon.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            _skinInst.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            if (!has) _skinInstReset.Visibility = Visibility.Collapsed;
             _empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             if (has)
             {
                 _instName.Text = inst.Name;
+                _instIcon.Content = LoaderIcon.Create(inst.Loader, 44);
+                _skinInst.Visibility = Visibility.Visible;
+                _skinInstReset.Visibility = string.IsNullOrEmpty(inst.SkinFile) ? Visibility.Collapsed : Visibility.Visible;
                 _instInfo.Text = "Minecraft " + inst.Version + "   •   " + LoaderText(inst) + (inst.Installed ? "" : "   •   не установлена");
                 string last = inst.LastPlayedUnix > 0
                     ? DateTimeOffset.FromUnixTimeSeconds(inst.LastPlayedUnix).LocalDateTime.ToString("dd.MM.yyyy HH:mm")
@@ -372,7 +427,7 @@ namespace WLauncher.App
             ShowSelected();
         }
 
-        private const string NickHintText = "Видимая часть 3–16 символов: латиница, цифры и «_». Цвет: [red]Ник, [#ff8800]Ник; градиент — коды [#rrggbb] перед буквами; [] — сброс.";
+        private const string NickHintText = "3–16 символов: латиница, цифры и «_». Вход через Microsoft появится позже.";
 
         private void SaveNick()
         {
@@ -380,7 +435,7 @@ namespace WLauncher.App
             string plain = NickFormat.Strip(raw);
             if (!NickFormat.IsValidPlain(plain))
             {
-                _nickHint.Text = "Ник не подходит: видимый текст должен быть 3–16 символов (латиница, цифры, «_»). Оставлен прежний.";
+                _nickHint.Text = "Ник не подходит: нужно 3–16 символов, латиница, цифры и «_». Оставлен прежний.";
                 _nick.Text = _store.Data.Settings.Nickname;
                 return;
             }
@@ -405,6 +460,70 @@ namespace WLauncher.App
         {
             if (string.IsNullOrEmpty(inst.Loader) || inst.Loader == "Vanilla") return "Vanilla";
             return inst.Loader + " " + (string.IsNullOrEmpty(inst.LoaderVersion) ? "(последняя версия)" : inst.LoaderVersion);
+        }
+
+        private void ShowSkin()
+        {
+            string f = _store.Data.Settings.SkinFile;
+            if (!string.IsNullOrEmpty(f) && File.Exists(f))
+            {
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.UriSource = new Uri(f);
+                    bmp.EndInit();
+                    _skinPreview.Source = bmp;
+                    _skinInfo.Text = "Скин виден только вам. Игра подхватит его при следующем запуске.";
+                    return;
+                }
+                catch { }
+            }
+            _skinPreview.Source = null;
+            _skinInfo.Text = "Скин не выбран. Подойдёт PNG 64×64 (или 64×32).";
+        }
+
+        private void PickSkin(bool forInstance)
+        {
+            Instance inst = Selected;
+            if (forInstance && inst == null) return;
+            var dlg = new OpenFileDialog { Filter = "Скин Minecraft (*.png)|*.png", Title = "Выберите файл скина" };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(dlg.FileName);
+                bmp.EndInit();
+                bool okSize = bmp.PixelWidth == 64 && (bmp.PixelHeight == 64 || bmp.PixelHeight == 32);
+                if (!okSize)
+                {
+                    _status.Text = "Скин должен быть PNG размером 64×64 или 64×32 (у этого " + bmp.PixelWidth + "×" + bmp.PixelHeight + ").";
+                    return;
+                }
+                Directory.CreateDirectory(SkinService.SkinsDir);
+                string dest = Path.Combine(SkinService.SkinsDir, (forInstance ? inst.Id : "all") + "-" + DateTime.Now.Ticks + ".png");
+                File.Copy(dlg.FileName, dest, true);
+                if (forInstance) inst.SkinFile = dest;
+                else _store.Data.Settings.SkinFile = dest;
+                SaveData();
+                ShowSkin();
+                ShowSelected();
+                _status.Text = "Скин выбран. Он появится в игре при следующем запуске.";
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "Не удалось загрузить скин: " + ex.Message;
+            }
+        }
+
+        private void ShowDetails()
+        {
+            if (_mode != Mode.Installing) return;
+            var w = new DownloadDetailsWindow(this, _game.Stats);
+            w.ShowDialog();
         }
 
         private void SaveData()
@@ -454,7 +573,12 @@ namespace WLauncher.App
                 if (_mode != Mode.Installing && _mode != Mode.Running) return;
                 _status.Text = text;
                 _progress.IsIndeterminate = pct < 0;
-                if (pct >= 0) _progress.Value = pct;
+                if (pct >= 0)
+                {
+                    _progress.Value = pct;
+                    _percentLabel.Text = pct + "%";
+                }
+                _percentLabel.Visibility = _mode == Mode.Installing && pct >= 0 ? Visibility.Visible : Visibility.Collapsed;
             }), DispatcherPriority.Background);
         }
 
@@ -507,15 +631,11 @@ namespace WLauncher.App
                 _cts = null;
                 _progress.IsIndeterminate = false;
                 _progress.Visibility = Visibility.Collapsed;
+                _percentLabel.Visibility = Visibility.Collapsed;
                 _loading = true;
                 RebuildList();
                 _loading = false;
                 ShowSelected();
-            }
-            if (!IsVisible)
-            {
-                Notify(ok ? "Установка завершена: " + inst.Name : "Загрузка остановлена");
-                ExitApp();
             }
         }
 
@@ -570,7 +690,6 @@ namespace WLauncher.App
             RebuildList();
             _loading = false;
             ShowSelected();
-            if (!IsVisible) ExitApp();
         }
 
         private void FinishPlaying()
@@ -585,29 +704,45 @@ namespace WLauncher.App
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (_exiting || _mode == Mode.None)
+            if (_exiting)
             {
                 DisposeTray();
                 return;
             }
-            // Идёт загрузка или игра: не закрываем, а прячем в трей, работа продолжается.
+            // Лаунчер всегда остаётся работать в фоне (в трее); выйти можно из меню значка.
             e.Cancel = true;
             EnsureTray();
             Hide();
-            Notify(_mode == Mode.Installing
-                ? "Загрузка продолжается в фоне. Значок в трее — открыть или выйти."
-                : "Лаунчер свёрнут в трей, пока идёт игра.");
+        }
+
+        private void StartShowListener()
+        {
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    var ev = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
+                    while (true)
+                    {
+                        ev.WaitOne();
+                        Dispatcher.BeginInvoke(new Action(ShowFromTray));
+                    }
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void EnsureTray()
         {
             if (_tray != null) return;
             var menu = new System.Windows.Forms.ContextMenuStrip();
-            menu.Items.Add("Открыть w-Launcher", null, (s, e) => ShowFromTray());
+            menu.Items.Add("Открыть W-Launcher", null, (s, e) => ShowFromTray());
             menu.Items.Add("Выйти", null, (s, e) => ExitApp());
             _tray = new System.Windows.Forms.NotifyIcon
             {
-                Text = "w-Launcher",
+                Text = "W-Launcher",
                 ContextMenuStrip = menu,
                 Visible = true
             };
@@ -621,12 +756,6 @@ namespace WLauncher.App
             Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
-        }
-
-        private void Notify(string text)
-        {
-            EnsureTray();
-            try { _tray.ShowBalloonTip(4000, "w-Launcher", text, System.Windows.Forms.ToolTipIcon.Info); } catch { }
         }
 
         private void DisposeTray()
@@ -743,7 +872,7 @@ namespace WLauncher.App
             string exe = Path.Combine(BaseDir, "w-launcher.exe");
             try
             {
-                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir, UseShellExecute = false });
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir, UseShellExecute = false, Arguments = "--restarted" });
             }
             catch (Exception ex)
             {

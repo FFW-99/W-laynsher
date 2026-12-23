@@ -23,6 +23,8 @@ namespace WLauncher.Core.Game
     /// <summary>Загрузка и запуск Minecraft с официальных серверов Mojang (через CmlLib.Core).</summary>
     public sealed class GameService
     {
+        public readonly DownloadStats Stats = new DownloadStats();
+
         public async Task<List<VersionEntry>> GetVersionsAsync()
         {
             var launcher = new MinecraftLauncher(SharedPath());
@@ -75,9 +77,11 @@ namespace WLauncher.Core.Game
             if (inst.Loader == "Vanilla" || string.IsNullOrEmpty(inst.Loader)) return inst.Version;
             if (string.IsNullOrEmpty(inst.LoaderVersion))
             {
+                Stats.SetStage("Поиск версии " + inst.Loader);
                 progress("Ищу версию " + inst.Loader + "…", 0);
                 inst.LoaderVersion = await LoaderService.LatestLoaderAsync(inst.Loader, inst.Version, ct);
             }
+            Stats.SetStage("Установка " + inst.Loader);
             progress("Устанавливаю " + inst.Loader + " " + inst.LoaderVersion + "…", 0);
             return await LoaderService.InstallProfileAsync(inst.Loader, inst.Version, inst.LoaderVersion, ct);
         }
@@ -88,6 +92,7 @@ namespace WLauncher.Core.Game
         public async Task InstallAsync(Instance inst, Action<string, int> progress, CancellationToken ct)
         {
             int attempt = 0;
+            Stats.Reset();
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -125,17 +130,24 @@ namespace WLauncher.Core.Game
             return m.Length > 80 ? m.Substring(0, 80) + "…" : m;
         }
 
-        private static void Hook(MinecraftLauncher launcher, Action<string, int> progress)
+        private void Hook(MinecraftLauncher launcher, Action<string, int> progress)
         {
             var clock = Stopwatch.StartNew();
             long last = -1000;
+            Stats.SetStage("Скачивание файлов игры");
+            launcher.ByteProgressChanged += (sender, e) =>
+            {
+                Stats.SetBytes(e.ProgressedBytes, e.TotalBytes);
+            };
             launcher.FileProgressChanged += (sender, e) =>
             {
+                Stats.SetFiles(e.Name, e.ProgressedTasks, e.TotalTasks);
                 long now = clock.ElapsedMilliseconds;
-                if (now - last < 120 && e.ProgressedTasks < e.TotalTasks) return;
+                if (now - last < 150 && e.ProgressedTasks < e.TotalTasks) return;
                 last = now;
-                int pct = e.TotalTasks > 0 ? (int)(e.ProgressedTasks * 100L / e.TotalTasks) : 0;
-                progress("Загрузка файлов: " + e.Name + " (" + e.ProgressedTasks + " из " + e.TotalTasks + ")", pct);
+                string cur, stage; long d, t; int df, tf, pct;
+                Stats.Snapshot(out stage, out cur, out d, out t, out df, out tf, out pct);
+                progress("Загрузка: " + pct + "%  —  " + e.Name, pct);
             };
         }
 
@@ -143,6 +155,7 @@ namespace WLauncher.Core.Game
         public async Task<Process> PrepareAsync(Instance inst, LauncherSettings settings, Action<string, int> progress, CancellationToken ct)
         {
             string id = await ResolveVersionAsync(inst, progress, ct);
+            SkinService.Apply(inst, settings);
             var launcher = new MinecraftLauncher(InstancePath(inst));
             Hook(launcher, progress);
             var option = new MLaunchOption

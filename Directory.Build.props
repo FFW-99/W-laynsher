@@ -1,10 +1,10 @@
 <Project>
   <!-- Единственное место, где задаётся версия лаунчера и установщика. -->
   <PropertyGroup>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Authors>FFW</Authors>
     <Company>FFW</Company>
-    <Product>w-Launcher</Product>
+    <Product>W-Launcher</Product>
     <Copyright>Copyright (c) 2026 FFW</Copyright>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>

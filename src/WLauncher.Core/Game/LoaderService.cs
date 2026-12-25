@@ -15,7 +15,7 @@ namespace WLauncher.Core.Game
     /// <summary>Установка загрузчиков модов из официальных каталогов (Fabric, Quilt).</summary>
     public static class LoaderService
     {
-        public static readonly string[] Available = { "Vanilla", "Fabric", "Quilt" };
+        public static readonly string[] Available = { "Vanilla", "Fabric", "Quilt", "Forge", "NeoForge" };
 
         private static HttpClient _http;
 
@@ -79,5 +79,42 @@ namespace WLauncher.Core.Game
             File.Move(tmp, file);
             return id;
         }
-    }
+    
+        /// <summary>Подбирает версию NeoForge для Minecraft из официального maven NeoForged (лучше без beta).</summary>
+        public static async Task<string> LatestNeoForgeAsync(string mc)
+        {
+            string json = await Http.GetStringAsync("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge");
+            var d = new JavaScriptSerializer().DeserializeObject(json) as IDictionary;
+            var arr = d == null ? null : d["versions"] as object[];
+            if (arr == null) throw new InvalidOperationException("Каталог NeoForge вернул неожиданный ответ.");
+            string[] p = mc.Split('.');
+            string prefix = p[0] == "1" && p.Length > 1 ? p[1] + "." + (p.Length > 2 ? p[2] : "0") + "." : mc + ".";
+            var list = new System.Collections.Generic.List<string>();
+            foreach (object o in arr)
+            {
+                string v = Convert.ToString(o);
+                if (v.StartsWith(prefix, StringComparison.Ordinal)) list.Add(v);
+            }
+            if (list.Count == 0) throw new InvalidOperationException("NeoForge не поддерживает Minecraft " + mc + ".");
+            list.Sort(CompareVersions);
+            string best = null;
+            foreach (string v in list) if (v.IndexOf('-') < 0) best = v;
+            return best ?? list[list.Count - 1];
+        }
+
+        private static int CompareVersions(string a, string b)
+        {
+            string[] x = a.Split('.', '-'), y = b.Split('.', '-');
+            for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
+            {
+                int xi, yi;
+                bool hx = i < x.Length && int.TryParse(x[i], out xi);
+                bool hy = i < y.Length && int.TryParse(y[i], out yi);
+                xi = hx ? int.Parse(x[i]) : -1;
+                yi = hy ? int.Parse(y[i]) : -1;
+                if (xi != yi) return xi.CompareTo(yi);
+            }
+            return string.CompareOrdinal(a, b);
+        }
+}
 }

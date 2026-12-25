@@ -15,12 +15,8 @@
     <StandardDirectory Id="DesktopFolder" />
 
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(AppDir)\**" />
       <Component Id="AppComponent" Guid="378167E6-DE8D-435D-9D1D-B9E6F82E2432">
-        <File Id="WLauncherExe" Source="$(AppDir)\w-launcher.exe" />
-        <File Id="WLauncherConfig" Source="$(AppDir)\w-launcher.exe.config" />
-        <File Id="WLauncherCore" Source="$(AppDir)\WLauncher.Core.dll" />
-        <File Id="LicenseFile" Source="$(AppDir)\LICENSE" />
-        <File Id="NoticeFile" Source="$(AppDir)\NOTICE.md" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\FFW\w-Launcher" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>

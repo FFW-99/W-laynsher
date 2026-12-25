@@ -8,6 +8,9 @@ using System.Threading.Tasks;
 using CmlLib.Core;
 using CmlLib.Core.Auth;
 using CmlLib.Core.ProcessBuilder;
+using CmlLib.Core.Installers;
+using CmlLib.Core.Installer.Forge;
+using CmlLib.Core.Installer.NeoForge;
 using WLauncher.Core.Data;
 using WLauncher.Core.Nick;
 
@@ -71,19 +74,63 @@ namespace WLauncher.Core.Game
             }
         }
 
-        /// <summary>Id версии, которую надо запускать (для Fabric/Quilt это профиль загрузчика).</summary>
+        /// <summary>Id версии, которую надо запускать (для загрузчиков это профиль загрузчика).</summary>
         private async Task<string> ResolveVersionAsync(Instance inst, Action<string, int> progress, CancellationToken ct)
         {
-            if (inst.Loader == "Vanilla" || string.IsNullOrEmpty(inst.Loader)) return inst.Version;
-            if (string.IsNullOrEmpty(inst.LoaderVersion))
+            string loader = inst.Loader;
+            if (string.IsNullOrEmpty(loader) || loader == "Vanilla")
             {
-                Stats.SetStage("Поиск версии " + inst.Loader);
-                progress("Ищу версию " + inst.Loader + "…", 0);
-                inst.LoaderVersion = await LoaderService.LatestLoaderAsync(inst.Loader, inst.Version, ct);
+                inst.ResolvedVersion = inst.Version;
+                return inst.Version;
             }
-            Stats.SetStage("Установка " + inst.Loader);
-            progress("Устанавливаю " + inst.Loader + " " + inst.LoaderVersion + "…", 0);
-            return await LoaderService.InstallProfileAsync(inst.Loader, inst.Version, inst.LoaderVersion, ct);
+            if (loader == "Fabric" || loader == "Quilt")
+            {
+                if (string.IsNullOrEmpty(inst.LoaderVersion))
+                {
+                    Stats.SetStage("Поиск версии " + loader);
+                    progress("Ищу версию " + loader + "…", 0);
+                    inst.LoaderVersion = await LoaderService.LatestLoaderAsync(loader, inst.Version, ct);
+                }
+                Stats.SetStage("Установка " + loader);
+                progress("Устанавливаю " + loader + " " + inst.LoaderVersion + "…", 0);
+                inst.ResolvedVersion = await LoaderService.InstallProfileAsync(loader, inst.Version, inst.LoaderVersion, ct);
+                return inst.ResolvedVersion;
+            }
+
+            // Forge и NeoForge: сначала ванильная игра (заодно скачается Java), потом официальный установщик загрузчика.
+            if (inst.LoaderDone && !string.IsNullOrEmpty(inst.ResolvedVersion)
+                && File.Exists(Path.Combine(Paths.Shared, "versions", inst.ResolvedVersion, inst.ResolvedVersion + ".json")))
+                return inst.ResolvedVersion;
+
+            var launcher = new MinecraftLauncher(InstancePath(inst));
+            Hook(launcher, progress);
+            Stats.SetStage("Скачивание Minecraft " + inst.Version);
+            await launcher.InstallAsync(inst.Version, ct);
+
+            Stats.SetStage("Установка " + loader);
+            progress("Устанавливаю " + loader + " (это может занять несколько минут)…", -1);
+            var fileProg = new Prog<InstallerProgressChangedEventArgs>(e => Stats.SetFiles(e.Name, e.ProgressedTasks, e.TotalTasks));
+            var byteProg = new Prog<ByteProgress>(b => Stats.SetBytes(b.ProgressedBytes, b.TotalBytes));
+            var outProg = new Prog<string>(t => { if (!string.IsNullOrWhiteSpace(t)) progress(loader + ": " + t, -1); });
+            string name;
+            if (loader == "Forge")
+            {
+                var fi = new ForgeInstaller(launcher);
+                name = await fi.Install(inst.Version, new ForgeInstallOptions { FileProgress = fileProg, ByteProgress = byteProg, InstallerOutput = outProg });
+                int k = name.IndexOf("forge-", StringComparison.OrdinalIgnoreCase);
+                inst.LoaderVersion = k >= 0 ? name.Substring(k + 6) : name;
+            }
+            else if (loader == "NeoForge")
+            {
+                if (string.IsNullOrEmpty(inst.LoaderVersion))
+                    inst.LoaderVersion = await LoaderService.LatestNeoForgeAsync(inst.Version);
+                var ni = new NeoForgeInstaller(launcher);
+                name = await ni.Install(inst.Version, inst.LoaderVersion, new NeoForgeInstallOptions { FileProgress = fileProg, ByteProgress = byteProg, InstallerOutput = outProg });
+            }
+            else throw new InvalidOperationException("Загрузчик пока не поддерживается: " + loader);
+            inst.ResolvedVersion = name;
+            inst.LoaderDone = true;
+            return name;
         }
 
         /// <summary>
@@ -154,7 +201,7 @@ namespace WLauncher.Core.Game
         /// <summary>Готовит процесс запуска уже установленной сборки.</summary>
         public async Task<Process> PrepareAsync(Instance inst, LauncherSettings settings, Action<string, int> progress, CancellationToken ct)
         {
-            string id = await ResolveVersionAsync(inst, progress, ct);
+            string id = !string.IsNullOrEmpty(inst.ResolvedVersion) ? inst.ResolvedVersion : await ResolveVersionAsync(inst, progress, ct);
             SkinService.Apply(inst, settings);
             var launcher = new MinecraftLauncher(InstancePath(inst));
             Hook(launcher, progress);

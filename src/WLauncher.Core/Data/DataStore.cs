@@ -22,6 +22,8 @@ namespace WLauncher.Core.Data
                     {
                         if (loaded.Settings == null) loaded.Settings = new LauncherSettings();
                         if (loaded.Instances == null) loaded.Instances = new System.Collections.Generic.List<Instance>();
+                        if (loaded.GameVersions == null) loaded.GameVersions = new System.Collections.Generic.List<GameVersion>();
+                        foreach (Instance i in loaded.Instances) if (i.Mods == null) i.Mods = new System.Collections.Generic.List<ModEntry>();
                         Data = loaded;
                     }
                 }

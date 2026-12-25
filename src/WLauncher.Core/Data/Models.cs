@@ -31,6 +31,7 @@ namespace WLauncher.Core.Data
     {
         public LauncherSettings Settings { get; set; } = new LauncherSettings();
         public List<Instance> Instances { get; set; } = new List<Instance>();
+        public List<GameVersion> GameVersions { get; set; } = new List<GameVersion>();
     }
 
     /// <summary>Пути данных лаунчера: %APPDATA%\w-Launcher.</summary>

@@ -117,6 +117,7 @@ namespace WLauncher.App
 
             _store.Load();
             SeedVersions();
+            Reconcile();
             if (_background) { Opacity = 0; ShowInTaskbar = false; }
             BuildUi();
             RebuildList();
@@ -420,6 +421,72 @@ namespace WLauncher.App
         {
             foreach (Instance i in _store.Data.Instances)
                 if (i.Installed && FindVersion(i) == null) Track(i, true);
+        }
+
+        /// <summary>
+        /// Сверяет записи с диском при каждом запуске: если файлы версии или моды удалили, отмечает это;
+        /// если данные лаунчера потерялись, а файлы игры остались, находит версии по папкам.
+        /// </summary>
+        private void Reconcile()
+        {
+            bool changed = false;
+            try
+            {
+                string versions = Path.Combine(Paths.Shared, "versions");
+                foreach (GameVersion g in new List<GameVersion>(_store.Data.GameVersions))
+                {
+                    if (!g.Complete) continue;
+                    string id = !string.IsNullOrEmpty(g.ResolvedVersion) ? g.ResolvedVersion : g.Mc;
+                    bool vanilla = string.IsNullOrEmpty(g.Loader) || g.Loader == "Vanilla";
+                    bool ok = File.Exists(Path.Combine(versions, id, id + ".json"))
+                        && (!vanilla || File.Exists(Path.Combine(versions, id, id + ".jar")));
+                    if (ok) continue;
+                    g.Complete = false;
+                    changed = true;
+                    foreach (Instance o in _store.Data.Instances)
+                        if (g.Same(o.Version, o.Loader, o.LoaderVersion)) { o.Installed = false; o.LoaderDone = false; }
+                }
+
+                if (Directory.Exists(versions))
+                {
+                    foreach (string dir in Directory.GetDirectories(versions))
+                    {
+                        string id = Path.GetFileName(dir);
+                        if (!File.Exists(Path.Combine(dir, id + ".json"))) continue;
+                        bool known = false;
+                        foreach (GameVersion g in _store.Data.GameVersions)
+                            if ((!string.IsNullOrEmpty(g.ResolvedVersion) ? g.ResolvedVersion : g.Mc) == id) { known = true; break; }
+                        if (known) continue;
+
+                        GameVersion rec = null;
+                        if (id.StartsWith("fabric-loader-") || id.StartsWith("quilt-loader-"))
+                        {
+                            string loader = id.StartsWith("fabric") ? "Fabric" : "Quilt";
+                            string rest = id.Substring(id.IndexOf("-loader-") + 8);
+                            int cut = rest.LastIndexOf('-');
+                            if (cut > 0)
+                                rec = new GameVersion { Mc = rest.Substring(cut + 1), Loader = loader, LoaderVersion = rest.Substring(0, cut), ResolvedVersion = id, Complete = true };
+                        }
+                        else if (id.IndexOf("forge", StringComparison.OrdinalIgnoreCase) < 0 && File.Exists(Path.Combine(dir, id + ".jar")))
+                        {
+                            rec = new GameVersion { Mc = id, Loader = "Vanilla", ResolvedVersion = id, Complete = true };
+                        }
+                        if (rec != null) { _store.Data.GameVersions.Add(rec); changed = true; }
+                    }
+                }
+
+                foreach (Instance inst in _store.Data.Instances)
+                {
+                    string modsDir = Path.Combine(Paths.InstanceDir(inst.Id), "mods");
+                    foreach (ModEntry m in new List<ModEntry>(inst.Mods))
+                        if (!File.Exists(Path.Combine(modsDir, m.File))) { inst.Mods.Remove(m); changed = true; }
+                    GameVersion g = FindVersion(inst);
+                    if (inst.Installed && g != null && !g.Complete) { inst.Installed = false; changed = true; }
+                    if (!inst.Installed && g != null && g.Complete) { inst.Installed = true; changed = true; }
+                }
+            }
+            catch { }
+            if (changed) SaveData();
         }
 
         private GameVersion FindVersion(Instance i)

@@ -37,6 +37,8 @@ namespace WLauncher.Core.Game
             }
         }
 
+        private long _lastSample = -1000;
+
         public void SetBytes(long done, long total)
         {
             lock (_lock)
@@ -44,6 +46,8 @@ namespace WLauncher.Core.Game
                 DoneBytes = done; TotalBytes = total;
                 if (total > 0) Percent = (int)Math.Min(100, done * 100L / total);
                 long now = _clock.ElapsedMilliseconds;
+                if (now - _lastSample < 250) return; // события приходят очень часто, запоминаем не чаще 4 раз в секунду
+                _lastSample = now;
                 _samples.Enqueue(new KeyValuePair<long, long>(now, done));
                 while (_samples.Count > 2 && now - _samples.Peek().Key > 4000) _samples.Dequeue();
             }

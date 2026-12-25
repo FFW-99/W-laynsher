@@ -12,28 +12,29 @@ namespace WLauncher.Core.Data
 
         public void Load()
         {
+            if (TryLoad(Paths.DataFile)) return;
+            // Основной файл повреждён или пропал: пробуем резервную копию, которую делает каждое сохранение.
+            if (File.Exists(Paths.DataFile)) { try { File.Copy(Paths.DataFile, Paths.DataFile + ".broken", true); } catch { } }
+            if (TryLoad(Paths.DataFile + ".bak")) return;
+            Data = new LauncherData();
+        }
+
+        private bool TryLoad(string file)
+        {
             try
             {
-                if (File.Exists(Paths.DataFile))
-                {
-                    string json = File.ReadAllText(Paths.DataFile, Encoding.UTF8);
-                    var loaded = new JavaScriptSerializer().Deserialize<LauncherData>(json);
-                    if (loaded != null)
-                    {
-                        if (loaded.Settings == null) loaded.Settings = new LauncherSettings();
-                        if (loaded.Instances == null) loaded.Instances = new System.Collections.Generic.List<Instance>();
-                        if (loaded.GameVersions == null) loaded.GameVersions = new System.Collections.Generic.List<GameVersion>();
-                        foreach (Instance i in loaded.Instances) if (i.Mods == null) i.Mods = new System.Collections.Generic.List<ModEntry>();
-                        Data = loaded;
-                    }
-                }
+                if (!File.Exists(file)) return false;
+                string json = File.ReadAllText(file, Encoding.UTF8);
+                var loaded = new JavaScriptSerializer().Deserialize<LauncherData>(json);
+                if (loaded == null) return false;
+                if (loaded.Settings == null) loaded.Settings = new LauncherSettings();
+                if (loaded.Instances == null) loaded.Instances = new System.Collections.Generic.List<Instance>();
+                if (loaded.GameVersions == null) loaded.GameVersions = new System.Collections.Generic.List<GameVersion>();
+                foreach (Instance i in loaded.Instances) if (i.Mods == null) i.Mods = new System.Collections.Generic.List<ModEntry>();
+                Data = loaded;
+                return true;
             }
-            catch
-            {
-                // Повреждённый файл не должен мешать запуску: сохраняем копию и начинаем с чистого листа.
-                try { File.Copy(Paths.DataFile, Paths.DataFile + ".broken", true); } catch { }
-                Data = new LauncherData();
-            }
+            catch { return false; }
         }
 
         public void Save()
@@ -42,8 +43,10 @@ namespace WLauncher.Core.Data
             string json = new JavaScriptSerializer().Serialize(Data);
             string tmp = Paths.DataFile + ".tmp";
             File.WriteAllText(tmp, json, new UTF8Encoding(false));
-            if (File.Exists(Paths.DataFile)) File.Delete(Paths.DataFile);
-            File.Move(tmp, Paths.DataFile);
+            if (File.Exists(Paths.DataFile))
+                File.Replace(tmp, Paths.DataFile, Paths.DataFile + ".bak"); // атомарная замена + копия предыдущей версии
+            else
+                File.Move(tmp, Paths.DataFile);
         }
     }
 }

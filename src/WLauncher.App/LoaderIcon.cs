@@ -8,8 +8,50 @@ namespace WLauncher.App
     /// <summary>Простые значки загрузчиков, нарисованные вручную (не копии официальных логотипов).</summary>
     internal static class LoaderIcon
     {
+        public const int BlockCount = 76;
+
+        private static FrameworkElement Img(string path, double size)
+        {
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage(new System.Uri("pack://application:,,,/" + path, System.UriKind.Absolute));
+                var img = new Image { Source = bmp, Width = size, Height = size, Stretch = Stretch.Uniform };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                return img;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Значок блока для выбора иконки сборки (0..75).</summary>
+        public static FrameworkElement Block(int index, double size)
+        {
+            return Img("blocks/b" + index.ToString("00") + ".png", size) ?? new Border { Width = size, Height = size };
+        }
+
+        public static FrameworkElement Special(string name, double size)
+        {
+            return Img("icons/" + name + ".png", size) ?? new Border { Width = size, Height = size };
+        }
+
+        /// <summary>Значок сборки: выбранный блок или значок загрузчика.</summary>
+        public static FrameworkElement ForInstance(WLauncher.Core.Data.Instance inst, double size)
+        {
+            if (inst.IconIndex >= 0 && inst.IconIndex < BlockCount) return Block(inst.IconIndex, size);
+            return Create(inst.Loader, size);
+        }
+
         public static FrameworkElement Create(string loader, double size)
         {
+            string file = null;
+            if (loader == "Fabric") file = "fabric";
+            else if (loader == "Forge") file = "forge";
+            else if (loader == "NeoForge") file = "neoforge";
+            else if (loader != "Quilt") file = "grass";
+            if (file != null)
+            {
+                FrameworkElement el = Img("icons/" + file + ".png", size);
+                if (el != null) return el;
+            }
             var canvas = new Canvas { Width = 32, Height = 32 };
             switch (loader)
             {

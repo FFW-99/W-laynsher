@@ -18,6 +18,7 @@ namespace WLauncher.Core.Data
         public int Launches { get; set; }
         public long LastPlayedUnix { get; set; }
         public string ResolvedVersion { get; set; }
+        public int IconIndex { get; set; } = -1;
         public bool LoaderDone { get; set; }
         public List<ModEntry> Mods { get; set; } = new List<ModEntry>();
     }
@@ -56,6 +57,7 @@ namespace WLauncher.Core.Data
         public int MaxRamMb { get; set; } = 4096;
         public string SelectedId { get; set; }
         public string SkinFile { get; set; }
+        public bool AutostartInitialized { get; set; }
     }
 
     public sealed class LauncherData

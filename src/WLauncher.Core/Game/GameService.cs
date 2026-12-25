@@ -137,6 +137,13 @@ namespace WLauncher.Core.Game
         /// <summary>
         /// Скачивает всё нужное для игры. При обрыве связи повторяет попытки, уже скачанные файлы не качаются заново.
         /// </summary>
+        private long _lastProgress = Stopwatch.GetTimestamp();
+
+        private void Touch()
+        {
+            System.Threading.Interlocked.Exchange(ref _lastProgress, Stopwatch.GetTimestamp());
+        }
+
         public async Task InstallAsync(Instance inst, Action<string, int> progress, CancellationToken ct)
         {
             int attempt = 0;
@@ -146,26 +153,43 @@ namespace WLauncher.Core.Game
                 ct.ThrowIfCancellationRequested();
                 try
                 {
+                    Touch();
                     string id = await ResolveVersionAsync(inst, progress, ct);
                     var launcher = new MinecraftLauncher(InstancePath(inst));
                     Hook(launcher, progress);
-                    await launcher.InstallAsync(id, ct);
+                    Touch();
+                    // Если 90 секунд нет ни байта, считаем загрузку зависшей и пробуем заново (уже скачанное не качается повторно).
+                    using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        Task watchdog = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                while (!stall.IsCancellationRequested)
+                                {
+                                    await Task.Delay(5000, stall.Token);
+                                    double idle = (Stopwatch.GetTimestamp() - System.Threading.Interlocked.Read(ref _lastProgress)) / (double)Stopwatch.Frequency;
+                                    if (idle > 90) { stall.Cancel(); return; }
+                                }
+                            }
+                            catch (OperationCanceledException) { }
+                        });
+                        try { await launcher.InstallAsync(id, stall.Token); }
+                        finally { stall.Cancel(); }
+                    }
                     inst.Installed = true;
                     return;
                 }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
                 catch (Exception ex)
                 {
-                    if (ct.IsCancellationRequested) throw new OperationCanceledException();
+                    if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     attempt++;
                     if (attempt > 40) throw;
                     int wait = Math.Min(60, 3 * attempt);
+                    string why = ex is OperationCanceledException ? "загрузка зависла" : Short(ex);
                     for (int s = wait; s > 0; s--)
                     {
-                        progress("Проблема со связью (" + Short(ex) + "). Повтор через " + s + " с (попытка " + attempt + ")…", -1);
+                        progress("Проблема со связью (" + why + "). Повтор через " + s + " с (попытка " + attempt + ")…", -1);
                         await Task.Delay(1000, ct);
                     }
                 }
@@ -185,17 +209,19 @@ namespace WLauncher.Core.Game
             Stats.SetStage("Скачивание файлов игры");
             launcher.ByteProgressChanged += (sender, e) =>
             {
+                Touch();
                 Stats.SetBytes(e.ProgressedBytes, e.TotalBytes);
             };
             launcher.FileProgressChanged += (sender, e) =>
             {
+                Touch();
                 Stats.SetFiles(e.Name, e.ProgressedTasks, e.TotalTasks);
                 long now = clock.ElapsedMilliseconds;
                 if (now - last < 150 && e.ProgressedTasks < e.TotalTasks) return;
                 last = now;
                 string cur, stage; long d, t; int df, tf, pct;
                 Stats.Snapshot(out stage, out cur, out d, out t, out df, out tf, out pct);
-                progress("Загрузка: " + pct + "%  —  " + e.Name, pct);
+                progress("Загрузка: " + e.Name, pct);
             };
         }
 

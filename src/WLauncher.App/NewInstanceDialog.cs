@@ -8,41 +8,71 @@ using WLauncher.Core.Game;
 
 namespace WLauncher.App
 {
-    /// <summary>Окно «Новая сборка»: название и версия Minecraft из официального списка Mojang.</summary>
+    /// <summary>Окно «Новая сборка»: название, значок, загрузчик модов (иконками) и версия Minecraft из списка Mojang.</summary>
     internal sealed class NewInstanceDialog : Window
     {
         private readonly Task<List<VersionEntry>> _versionsTask;
+        private readonly Task<LoaderService.Support> _supportTask;
         private readonly TextBox _name = Theme.Input();
         private readonly TextBox _filter = Theme.Input();
         private readonly CheckBox _snapshots = new CheckBox();
         private readonly ListBox _versions = Theme.List();
         private readonly TextBlock _message = Theme.Label("Загружаю список версий…", 13, Theme.TextDim);
         private readonly Button _create = Theme.Button("Создать", Theme.Green, Theme.GreenHover);
-        private readonly ComboBox _loader = new ComboBox { Margin = new Thickness(0, 4, 0, 12) };
+        private readonly Button _iconButton = new Button { Width = 52, Height = 52, Margin = new Thickness(0, 0, 10, 0), Background = Theme.Panel, BorderBrush = Theme.Border, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Выбрать иконку сборки" };
+        private readonly Dictionary<string, Button> _loaderButtons = new Dictionary<string, Button>();
         private List<VersionEntry> _all = new List<VersionEntry>();
+        private LoaderService.Support _support;
+        private string _loader = "Vanilla";
+        private int _iconIndex = -1;
 
         public Instance Result { get; private set; }
 
-        public NewInstanceDialog(Window owner, Task<List<VersionEntry>> versionsTask)
+        public NewInstanceDialog(Window owner, Task<List<VersionEntry>> versionsTask, Task<LoaderService.Support> supportTask)
         {
             _versionsTask = versionsTask;
+            _supportTask = supportTask;
             Owner = owner;
             Title = "Новая сборка";
-            Width = 460;
-            Height = 620;
+            Width = 500;
+            Height = 720;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Theme.Background;
 
             var root = new StackPanel { Margin = new Thickness(18) };
-            root.Children.Add(Theme.Label("Название", 13, Theme.TextDim));
-            _name.Margin = new Thickness(0, 4, 0, 12);
-            root.Children.Add(_name);
+            root.Children.Add(Theme.Label("Название и иконка", 13, Theme.TextDim));
+            var nameRow = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
+            _iconButton.Click += (s, e) =>
+            {
+                var picker = new IconPickerWindow(this);
+                if (picker.ShowDialog() == true && picker.Selected >= -1) { _iconIndex = picker.Selected; RefreshIcon(); }
+            };
+            DockPanel.SetDock(_iconButton, Dock.Left);
+            nameRow.Children.Add(_iconButton);
+            _name.VerticalAlignment = VerticalAlignment.Center;
+            nameRow.Children.Add(_name);
+            root.Children.Add(nameRow);
 
-            root.Children.Add(Theme.Label("Загрузчик модов", 13, Theme.TextDim));
-            foreach (string l in LoaderService.Available) _loader.Items.Add(l);
-            _loader.SelectedIndex = 0;
-            root.Children.Add(_loader);
+            root.Children.Add(Theme.Label("Загрузчик модов (издание игры)", 13, Theme.TextDim));
+            var loaderRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 12) };
+            foreach (string l in LoaderService.Available)
+            {
+                string loader = l;
+                var content = new StackPanel { Width = 72 };
+                var ico = LoaderIcon.Create(loader, 34);
+                ico.HorizontalAlignment = HorizontalAlignment.Center;
+                content.Children.Add(ico);
+                var label = Theme.Label(loader, 11, Theme.Text);
+                label.TextAlignment = TextAlignment.Center;
+                label.Margin = new Thickness(0, 4, 0, 0);
+                content.Children.Add(label);
+                var b = new Button { Content = content, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(6), Background = Theme.Panel, BorderBrush = Theme.Border, BorderThickness = new Thickness(2), Cursor = System.Windows.Input.Cursors.Hand };
+                b.Click += (s, e) => { _loader = loader; RefreshLoaders(); };
+                _loaderButtons[loader] = b;
+                loaderRow.Children.Add(b);
+            }
+            root.Children.Add(loaderRow);
 
             root.Children.Add(Theme.Label("Версия Minecraft", 13, Theme.TextDim));
             _filter.Margin = new Thickness(0, 4, 0, 6);
@@ -56,11 +86,12 @@ namespace WLauncher.App
             _snapshots.Unchecked += (s, e) => Fill();
             root.Children.Add(_snapshots);
 
-            _versions.Height = 250;
+            _versions.Height = 280;
             _versions.SelectionChanged += (s, e) =>
             {
                 var v = _versions.SelectedItem as ListBoxItem;
                 if (v != null && string.IsNullOrWhiteSpace(_name.Text)) _name.Text = (string)v.Tag;
+                RefreshLoaders();
             };
             root.Children.Add(_versions);
 
@@ -77,7 +108,37 @@ namespace WLauncher.App
             root.Children.Add(buttons);
             Content = root;
 
+            RefreshIcon();
+            RefreshLoaders();
             Loaded += async (s, e) => await LoadAsync();
+        }
+
+        private void RefreshIcon()
+        {
+            _iconButton.Content = _iconIndex >= 0 ? LoaderIcon.Block(_iconIndex, 40) : LoaderIcon.Create(_loader, 40);
+        }
+
+        private string SelectedVersion()
+        {
+            var sel = _versions.SelectedItem as ListBoxItem;
+            return sel == null ? null : (string)sel.Tag;
+        }
+
+        /// <summary>Серым показываем издания, которых нет для выбранной версии.</summary>
+        private void RefreshLoaders()
+        {
+            string ver = SelectedVersion();
+            if (ver != null && _support != null && !_support.Supports(_loader, ver)) _loader = "Vanilla";
+            foreach (KeyValuePair<string, Button> kv in _loaderButtons)
+            {
+                bool ok = ver == null || _support == null || _support.Supports(kv.Key, ver);
+                kv.Value.IsEnabled = ok;
+                kv.Value.Opacity = ok ? 1.0 : 0.35;
+                kv.Value.ToolTip = ok ? null : "Это издание (" + kv.Key + ") не поддерживается для версии " + ver;
+                ToolTipService.SetShowOnDisabled(kv.Value, true);
+                kv.Value.BorderBrush = kv.Key == _loader ? Theme.Brush(Theme.Green) : Theme.Border;
+            }
+            if (_iconIndex < 0) RefreshIcon();
         }
 
         private async Task LoadAsync()
@@ -92,39 +153,66 @@ namespace WLauncher.App
             {
                 _message.Text = "Не удалось получить список версий: " + ex.Message;
             }
+            try
+            {
+                _support = await _supportTask;
+                RefreshLoaders();
+            }
+            catch { }
         }
 
         private void Fill()
         {
+            string keep = SelectedVersion();
             _versions.Items.Clear();
             string f = (_filter.Text ?? "").Trim();
             bool all = _snapshots.IsChecked == true;
-            int shown = 0;
+
+            if (f.Length == 0)
+            {
+                VersionEntry rel = null, snap = null;
+                foreach (VersionEntry v in _all)
+                {
+                    if (rel == null && v.IsRelease) rel = v;
+                    if (snap == null && string.Equals(v.Type, "snapshot", StringComparison.OrdinalIgnoreCase)) snap = v;
+                }
+                if (rel != null) _versions.Items.Add(Special("grass", "Последняя версия", rel.Name));
+                if (snap != null) _versions.Items.Add(Special("dirt", "Последний снапшот", snap.Name));
+            }
+
             foreach (VersionEntry v in _all)
             {
                 if (!all && !v.IsRelease) continue;
                 if (f.Length > 0 && v.Name.IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                var item = new ListBoxItem
+                _versions.Items.Add(new ListBoxItem
                 {
                     Content = v.Name + (v.IsRelease ? "" : "   (" + v.Type + ")"),
                     Tag = v.Name,
                     Foreground = Theme.Text,
                     Padding = new Thickness(6, 3, 6, 3)
-                };
-                _versions.Items.Add(item);
-                if (++shown >= 500) break;
+                });
             }
+        }
+
+        private static ListBoxItem Special(string icon, string title, string version)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(LoaderIcon.Special(icon, 26));
+            var t = Theme.Label(title + "  (" + version + ")", 14, Theme.Text, true);
+            t.Margin = new Thickness(8, 0, 0, 0);
+            t.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(t);
+            return new ListBoxItem { Content = row, Tag = version, Padding = new Thickness(6, 3, 6, 3) };
         }
 
         private void Create()
         {
-            var sel = _versions.SelectedItem as ListBoxItem;
-            if (sel == null)
+            string version = SelectedVersion();
+            if (version == null)
             {
                 _message.Text = "Выберите версию из списка.";
                 return;
             }
-            string version = (string)sel.Tag;
             string name = (_name.Text ?? "").Trim();
             if (name.Length == 0) name = version;
             Result = new Instance
@@ -132,7 +220,8 @@ namespace WLauncher.App
                 Id = Guid.NewGuid().ToString("N").Substring(0, 8),
                 Name = name,
                 Version = version,
-                Loader = (string)_loader.SelectedItem ?? "Vanilla"
+                Loader = _loader,
+                IconIndex = _iconIndex
             };
             DialogResult = true;
         }

@@ -116,5 +116,87 @@ namespace WLauncher.Core.Game
             }
             return string.CompareOrdinal(a, b);
         }
+
+        /// <summary>Какие версии Minecraft поддерживает каждый загрузчик (null — не удалось узнать, тогда не блокируем).</summary>
+        public sealed class Support
+        {
+            public HashSet<string> Fabric, Quilt, Forge, NeoForge;
+
+            public bool Supports(string loader, string mc)
+            {
+                HashSet<string> set = null;
+                switch (loader)
+                {
+                    case "Fabric": set = Fabric; break;
+                    case "Quilt": set = Quilt; break;
+                    case "Forge": set = Forge; break;
+                    case "NeoForge": set = NeoForge; break;
+                    default: return true;
+                }
+                return set == null || set.Contains(mc);
+            }
+        }
+
+        public static async Task<Support> FetchSupportAsync()
+        {
+            var sup = new Support();
+            var fabric = Task.Run(async () => { try { sup.Fabric = await GameListAsync("https://meta.fabricmc.net/v2/versions/game"); } catch { } });
+            var quilt = Task.Run(async () => { try { sup.Quilt = await GameListAsync("https://meta.quiltmc.org/v3/versions/game"); } catch { } });
+            var forge = Task.Run(async () =>
+            {
+                try
+                {
+                    string json = await Http.GetStringAsync("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json");
+                    var d = new JavaScriptSerializer().DeserializeObject(json) as IDictionary;
+                    var promos = d == null ? null : d["promos"] as IDictionary;
+                    if (promos == null) return;
+                    var set = new HashSet<string>();
+                    foreach (object k in promos.Keys)
+                    {
+                        string key = Convert.ToString(k);
+                        int dash = key.IndexOf('-');
+                        if (dash > 0) set.Add(key.Substring(0, dash));
+                    }
+                    sup.Forge = set;
+                }
+                catch { }
+            });
+            var neo = Task.Run(async () =>
+            {
+                try
+                {
+                    string json = await Http.GetStringAsync("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge");
+                    var d = new JavaScriptSerializer().DeserializeObject(json) as IDictionary;
+                    var arr = d == null ? null : d["versions"] as object[];
+                    if (arr == null) return;
+                    var set = new HashSet<string>();
+                    foreach (object o in arr)
+                    {
+                        string[] p = Convert.ToString(o).Split('.', '-');
+                        int major, minor;
+                        if (p.Length < 2 || !int.TryParse(p[0], out major) || !int.TryParse(p[1], out minor)) continue;
+                        set.Add(major <= 25 ? (minor == 0 ? "1." + major : "1." + major + "." + minor) : major + "." + minor);
+                    }
+                    sup.NeoForge = set;
+                }
+                catch { }
+            });
+            await Task.WhenAll(fabric, quilt, forge, neo);
+            return sup;
+        }
+
+        private static async Task<HashSet<string>> GameListAsync(string url)
+        {
+            string json = await Http.GetStringAsync(url);
+            var arr = new JavaScriptSerializer().DeserializeObject(json) as object[];
+            if (arr == null) return null;
+            var set = new HashSet<string>();
+            foreach (object o in arr)
+            {
+                var d = o as IDictionary;
+                if (d != null && d.Contains("version")) set.Add(Convert.ToString(d["version"]));
+            }
+            return set;
+        }
 }
 }

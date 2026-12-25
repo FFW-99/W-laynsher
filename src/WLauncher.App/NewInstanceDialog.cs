@@ -39,7 +39,7 @@ namespace WLauncher.App
             _name.Margin = new Thickness(0, 4, 0, 12);
             root.Children.Add(_name);
 
-            root.Children.Add(Theme.Label("Загрузчик модов (Forge и NeoForge появятся позже)", 13, Theme.TextDim));
+            root.Children.Add(Theme.Label("Загрузчик модов", 13, Theme.TextDim));
             foreach (string l in LoaderService.Available) _loader.Items.Add(l);
             _loader.SelectedIndex = 0;
             root.Children.Add(_loader);

@@ -47,17 +47,33 @@ namespace WLauncher.App
 
         private static FrameworkElement Default(double size)
         {
+            // Голова Стива 8x8 пикселей.
+            string[] rows =
+            {
+                "HHHHHHHH",
+                "HHHHHHHH",
+                "HSSSSSSH",
+                "SSSSSSSS",
+                "SWBSSBWS",
+                "SSSNNSSS",
+                "SSBBBBSS",
+                "SSBSSBSS"
+            };
             var c = new Canvas { Width = 8, Height = 8 };
-            Px(c, "#c69a77", 0, 0, 8, 8);
-            Px(c, "#3b2a1a", 0, 0, 8, 2);
-            Px(c, "#3b2a1a", 0, 2, 1, 1);
-            Px(c, "#3b2a1a", 7, 2, 1, 1);
-            Px(c, "#ffffff", 1, 4, 2, 1);
-            Px(c, "#ffffff", 5, 4, 2, 1);
-            Px(c, "#3a3a8c", 2, 4, 1, 1);
-            Px(c, "#3a3a8c", 5, 4, 1, 1);
-            Px(c, "#8a5a3c", 3, 5, 2, 1);
-            Px(c, "#7a4a30", 2, 6, 4, 1);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                {
+                    string col;
+                    switch (rows[y][x])
+                    {
+                        case 'H': col = "#4a3220"; break;
+                        case 'W': col = "#ffffff"; break;
+                        case 'B': col = y == 4 ? "#3b3b9c" : "#6b4630"; break;
+                        case 'N': col = "#9a6a4c"; break;
+                        default: col = "#b88a68"; break;
+                    }
+                    Px(c, col, x, y, 1, 1);
+                }
             return new Viewbox { Width = size, Height = size, Child = c };
         }
 

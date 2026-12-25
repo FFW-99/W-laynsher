@@ -68,6 +68,15 @@ namespace WLauncher.App
         private readonly TextBlock _headNick = Theme.Label("", 13, Theme.Text);
         private readonly ContentControl _faceSide = new ContentControl { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         private readonly ContentControl _faceSettings = new ContentControl { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _versionsList = new StackPanel();
+        private readonly ScrollViewer _versionsPanel = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
+        private ModsView _modsView;
+        private readonly Button _versionsButton = Theme.Button("Установленные версии", Theme.Gray, Theme.GrayHover, 13, false);
+        private readonly Button _modsButton = Theme.Button("Моды (Modrinth)", Theme.Gray, Theme.GrayHover, 12, false);
+        private readonly CheckBox _autostart = new CheckBox { Content = "Запускать вместе с Windows (в фоне, в трее)", Foreground = Theme.Text, FontSize = 14 };
+        private enum View { Play, Settings, Versions, Mods }
+        private View _view = View.Play;
+        private readonly bool _background;
         private bool _loading = true;
         private enum Mode { None, Installing, Running }
         private Mode _mode = Mode.None;
@@ -89,8 +98,9 @@ namespace WLauncher.App
             }
         }
 
-        public MainWindow()
+        public MainWindow(bool background)
         {
+            _background = background;
             Title = "W-Launcher";
             Width = 1100;
             Height = 680;
@@ -102,6 +112,8 @@ namespace WLauncher.App
             Closing += OnClosing;
 
             _store.Load();
+            SeedVersions();
+            if (_background) { Opacity = 0; ShowInTaskbar = false; }
             BuildUi();
             RebuildList();
             _loading = false;
@@ -114,6 +126,7 @@ namespace WLauncher.App
             };
             Loaded += async (s, e) =>
             {
+                if (_background) { Hide(); Opacity = 1; ShowInTaskbar = true; }
                 Updater.CleanupOld(BaseDir);
                 EnsureTray();
                 StartShowListener();
@@ -192,7 +205,11 @@ namespace WLauncher.App
             _gear.FontFamily = new FontFamily("Segoe UI Symbol");
             _gear.Padding = new Thickness(10, 0, 10, 2);
             _gear.ToolTip = "Настройки";
-            _gear.Click += (s, e) => ShowTab(_playPanel.Visibility == Visibility.Visible);
+            _gear.Click += (s, e) => ShowView(_view == View.Settings ? View.Play : View.Settings);
+            _versionsButton.Padding = new Thickness(12, 6, 12, 6);
+            _versionsButton.Click += (s, e) => ShowView(_view == View.Versions ? View.Play : View.Versions);
+            DockPanel.SetDock(_versionsButton, Dock.Left);
+            topBar.Children.Add(_versionsButton);
             DockPanel.SetDock(_gear, Dock.Right);
             topBar.Children.Add(_gear);
             Grid.SetRow(topBar, 0);
@@ -203,6 +220,10 @@ namespace WLauncher.App
             var body = new Grid();
             body.Children.Add(_playPanel);
             body.Children.Add(_settingsPanel);
+            BuildVersionsPanel();
+            body.Children.Add(_versionsPanel);
+            _modsView = new ModsView(() => Selected, SaveData) { Visibility = Visibility.Collapsed };
+            body.Children.Add(_modsView);
             Grid.SetRow(body, 1);
             content.Children.Add(body);
             Grid.SetRow(content, 1);
@@ -262,6 +283,10 @@ namespace WLauncher.App
             skinRow.Children.Add(_skinInst);
             skinRow.Children.Add(_skinInstReset);
             _playPanel.Children.Add(skinRow);
+            _modsButton.HorizontalAlignment = HorizontalAlignment.Left;
+            _modsButton.Margin = new Thickness(0, 0, 0, 14);
+            _modsButton.Click += (s, e) => ShowView(View.Mods);
+            _playPanel.Children.Add(_modsButton);
             _playPanel.Children.Add(_deleteButton);
             _playPanel.Children.Add(_empty);
         }
@@ -303,6 +328,15 @@ namespace WLauncher.App
             _settingsPanel.Children.Add(_ram);
             _settingsPanel.Children.Add(_ramLabel);
 
+            _autostart.Margin = new Thickness(0, 24, 0, 0);
+            _autostart.IsChecked = Autostart.IsEnabled();
+            _autostart.Click += (s, e) =>
+            {
+                try { Autostart.Set(_autostart.IsChecked == true, Path.Combine(BaseDir, "w-launcher.exe")); }
+                catch (Exception ex) { _status.Text = "Не удалось изменить автозапуск: " + ex.Message; _autostart.IsChecked = Autostart.IsEnabled(); }
+            };
+            _settingsPanel.Children.Add(_autostart);
+
             var skinTitle = Theme.Label("Скин (во всех сборках)", 14, Theme.TextDim);
             skinTitle.Margin = new Thickness(0, 24, 0, 4);
             _settingsPanel.Children.Add(skinTitle);
@@ -323,9 +357,165 @@ namespace WLauncher.App
 
         private void ShowTab(bool settings)
         {
-            _playPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
-            _settingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-            _gear.Background = Theme.Brush(settings ? Theme.Green : Theme.Gray);
+            ShowView(settings ? View.Settings : View.Play);
+        }
+
+        private void ShowView(View v)
+        {
+            _view = v;
+            _playPanel.Visibility = v == View.Play ? Visibility.Visible : Visibility.Collapsed;
+            _settingsPanel.Visibility = v == View.Settings ? Visibility.Visible : Visibility.Collapsed;
+            _versionsPanel.Visibility = v == View.Versions ? Visibility.Visible : Visibility.Collapsed;
+            _modsView.Visibility = v == View.Mods ? Visibility.Visible : Visibility.Collapsed;
+            _gear.Background = Theme.Brush(v == View.Settings ? Theme.Green : Theme.Gray);
+            _versionsButton.Background = Theme.Brush(v == View.Versions ? Theme.Green : Theme.Gray);
+            if (v == View.Versions) RebuildVersions();
+            if (v == View.Mods) _modsView.Refresh();
+        }
+
+        // ---------- Установленные версии ----------
+
+        private void SeedVersions()
+        {
+            foreach (Instance i in _store.Data.Instances)
+                if (i.Installed && FindVersion(i) == null) Track(i, true);
+        }
+
+        private GameVersion FindVersion(Instance i)
+        {
+            foreach (GameVersion g in _store.Data.GameVersions)
+                if (g.Same(i.Version, i.Loader, i.LoaderVersion)) return g;
+            return null;
+        }
+
+        /// <summary>Записывает версию игры в список установленных; complete=true — загрузка закончена.</summary>
+        private void Track(Instance inst, bool complete)
+        {
+            GameVersion g = FindVersion(inst);
+            if (g == null)
+            {
+                g = new GameVersion { Mc = inst.Version, Loader = string.IsNullOrEmpty(inst.Loader) ? "Vanilla" : inst.Loader };
+                _store.Data.GameVersions.Add(g);
+            }
+            if (!string.IsNullOrEmpty(inst.LoaderVersion)) g.LoaderVersion = inst.LoaderVersion;
+            if (!string.IsNullOrEmpty(inst.ResolvedVersion)) g.ResolvedVersion = inst.ResolvedVersion;
+            if (complete)
+            {
+                g.Complete = true;
+                foreach (Instance o in _store.Data.Instances)
+                    if (g.Same(o.Version, o.Loader, o.LoaderVersion)) o.Installed = true;
+            }
+            else if (!g.Complete) g.Complete = false;
+            SaveData();
+        }
+
+        private void BuildVersionsPanel()
+        {
+            _versionsList.Margin = new Thickness(28, 10, 28, 20);
+            _versionsPanel.Content = _versionsList;
+        }
+
+        private void RebuildVersions()
+        {
+            _versionsList.Children.Clear();
+            _versionsList.Children.Add(Theme.Label("Установленные версии", 22, Theme.Text, true));
+            var hint = Theme.Label("Версии игры общие для всех сборок. Удаление сборки не удаляет версию. Библиотеки и ресурсы остаются, чтобы другие версии не качались заново.", 12, Theme.TextDim);
+            hint.Margin = new Thickness(0, 4, 0, 14);
+            _versionsList.Children.Add(hint);
+            if (_store.Data.GameVersions.Count == 0)
+                _versionsList.Children.Add(Theme.Label("Пока ничего не устанавливалось.", 14, Theme.TextDim));
+            foreach (GameVersion g in new List<GameVersion>(_store.Data.GameVersions))
+                _versionsList.Children.Add(VersionRow(g));
+        }
+
+        private UIElement VersionRow(GameVersion g)
+        {
+            var border = new Border { Background = Theme.Panel, BorderBrush = Theme.Border, BorderThickness = new Thickness(1), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8) };
+            var dock = new DockPanel { LastChildFill = true };
+
+            var trash = Theme.Button("\uD83D\uDDD1", Theme.Red, Theme.RedHover, 18, false);
+            trash.FontFamily = new FontFamily("Segoe UI Emoji");
+            trash.ToolTip = "Удалить версию";
+            trash.Padding = new Thickness(10, 2, 10, 2);
+            DockPanel.SetDock(trash, Dock.Right);
+            dock.Children.Add(trash);
+
+            Button resume = null;
+            if (!g.Complete)
+            {
+                resume = Theme.Button("Возобновить", Theme.Green, Theme.GreenHover, 12);
+                resume.Margin = new Thickness(0, 0, 10, 0);
+                resume.IsEnabled = _mode == Mode.None;
+                DockPanel.SetDock(resume, Dock.Right);
+                dock.Children.Add(resume);
+            }
+
+            var ico = LoaderIcon.Create(g.Loader, 34);
+            ico.Margin = new Thickness(0, 0, 12, 0);
+            ico.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(ico, Dock.Left);
+            dock.Children.Add(ico);
+
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            string name = "Minecraft " + g.Mc + (g.Loader == "Vanilla" || string.IsNullOrEmpty(g.Loader) ? "" : "  •  " + g.Loader + (string.IsNullOrEmpty(g.LoaderVersion) ? "" : " " + g.LoaderVersion));
+            var title = Theme.Label(name, 15, Theme.Text, true);
+            var state = Theme.Label(g.Complete ? "Установлена" : "Не докачана", 12, g.Complete ? Theme.TextDim : Theme.Brush("#e0b040"));
+            text.Children.Add(title);
+            text.Children.Add(state);
+            dock.Children.Add(text);
+            border.Child = dock;
+
+            trash.Click += async (s, e) =>
+            {
+                if (_mode == Mode.Installing)
+                {
+                    _status.Text = "Сначала дождитесь конца загрузки или остановите её.";
+                    return;
+                }
+                MessageBoxResult r = MessageBox.Show(this,
+                    "Удалить версию «" + name + "»?\n\nСборки останутся в списке, но их нужно будет установить заново. Миры и моды сборок не удаляются.",
+                    "Удаление версии", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (r != MessageBoxResult.Yes) return;
+                border.Background = Theme.Brush("#3b3b3b");
+                title.Foreground = Theme.TextDim;
+                state.Text = "Удаление…";
+                trash.IsEnabled = false;
+                if (resume != null) resume.IsEnabled = false;
+                try
+                {
+                    await Task.Run(() => VersionService.DeleteFiles(g, _store.Data.GameVersions));
+                    await Task.Delay(700);
+                }
+                catch (Exception ex)
+                {
+                    _status.Text = "Не удалось удалить версию: " + ex.Message;
+                    RebuildVersions();
+                    return;
+                }
+                _store.Data.GameVersions.Remove(g);
+                foreach (Instance o in _store.Data.Instances)
+                    if (g.Same(o.Version, o.Loader, o.LoaderVersion)) { o.Installed = false; o.LoaderDone = false; }
+                SaveData();
+                _loading = true;
+                RebuildList();
+                _loading = false;
+                ShowSelected();
+                RebuildVersions();
+            };
+            if (resume != null) resume.Click += async (s, e) => await ResumeVersionAsync(g);
+            return border;
+        }
+
+        private async Task ResumeVersionAsync(GameVersion g)
+        {
+            if (_mode != Mode.None) return;
+            Instance inst = null;
+            foreach (Instance i in _store.Data.Instances)
+                if (g.Same(i.Version, i.Loader, i.LoaderVersion)) { inst = i; break; }
+            if (inst == null)
+                inst = new Instance { Id = "_resume", Name = "Версия " + g.Mc, Version = g.Mc, Loader = g.Loader, LoaderVersion = g.LoaderVersion, ResolvedVersion = g.ResolvedVersion };
+            await InstallAsync(inst);
+            if (_view == View.Versions) RebuildVersions();
         }
 
         // ---------- Библиотека сборок ----------
@@ -372,6 +562,7 @@ namespace WLauncher.App
             _deleteButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _instIcon.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _skinInst.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            _modsButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             if (!has) _skinInstReset.Visibility = Visibility.Collapsed;
             _empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             if (has)
@@ -397,7 +588,16 @@ namespace WLauncher.App
             var dlg = new NewInstanceDialog(this, _versionsTask);
             if (dlg.ShowDialog() == true && dlg.Result != null)
             {
-                _store.Data.Instances.Add(dlg.Result);
+                Instance ni = dlg.Result;
+                GameVersion have = FindVersion(ni);
+                if (have != null && have.Complete)
+                {
+                    ni.Installed = true;
+                    ni.LoaderVersion = have.LoaderVersion;
+                    ni.ResolvedVersion = have.ResolvedVersion;
+                    ni.LoaderDone = true;
+                }
+                _store.Data.Instances.Add(ni);
                 _store.Data.Settings.SelectedId = dlg.Result.Id;
                 SaveData();
                 _loading = true;
@@ -629,22 +829,22 @@ namespace WLauncher.App
             _progress.Visibility = Visibility.Visible;
             _status.Text = "Начинаю загрузку…";
             RefreshPlay();
-            bool ok = false;
+            Track(inst, false);
             try
             {
                 CancellationToken ct = _cts.Token;
                 await Task.Run(() => _game.InstallAsync(inst, Report, ct));
-                ok = true;
-                SaveData();
+                Track(inst, true);
                 _status.Text = "«" + inst.Name + "» установлена. Можно играть.";
             }
             catch (OperationCanceledException)
             {
-                SaveData();
+                Track(inst, false);
                 _status.Text = "Загрузка остановлена. Нажмите «Установить» — продолжится с того же места.";
             }
             catch (Exception ex)
             {
+                Track(inst, false);
                 _status.Text = "Не удалось установить: " + ex.Message;
             }
             finally

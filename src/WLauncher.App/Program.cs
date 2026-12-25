@@ -28,13 +28,16 @@ namespace WLauncher.App
 
             try
             {
-                var app = new Application();
+                bool background = Array.IndexOf(args, "--background") >= 0;
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.DispatcherUnhandledException += (s, e) =>
                 {
                     CrashReport.Show("W-Launcher: ошибка", e.Exception.ToString());
                     e.Handled = true;
                 };
-                app.Run(new MainWindow());
+                var window = new MainWindow(background);
+                window.Show();
+                app.Run();
             }
             catch (Exception ex)
             {

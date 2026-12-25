@@ -205,6 +205,13 @@ namespace WLauncher.App
 
             _list.Margin = new Thickness(12, 0, 12, 8);
             _list.SelectionChanged += (s, e) => OnSelectionChanged();
+            // Одинарный клик только выбирает сборку, игра запускается двойным кликом.
+            _list.MouseDoubleClick += async (s, e) =>
+            {
+                if (_list.SelectedItem != null && _mode == Mode.None && e.OriginalSource is DependencyObject
+                    && ItemsControl.ContainerFromElement(_list, (DependencyObject)e.OriginalSource) != null)
+                    await ActionAsync();
+            };
             side.Children.Add(_list);
             Grid.SetRow(side, 1);
             Grid.SetColumn(side, 0);

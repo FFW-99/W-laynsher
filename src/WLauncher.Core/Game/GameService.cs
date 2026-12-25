@@ -11,6 +11,7 @@ using CmlLib.Core.ProcessBuilder;
 using CmlLib.Core.Installers;
 using CmlLib.Core.Installer.Forge;
 using CmlLib.Core.Installer.NeoForge;
+using CmlLib.Core.Installer.NeoForge.Installers;
 using WLauncher.Core.Data;
 using WLauncher.Core.Nick;
 

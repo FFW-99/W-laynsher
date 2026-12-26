@@ -52,6 +52,20 @@ jobs:
             }
           }
 
+      - name: Build Rust version (test)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # Rust-версия собирается отдельно и не блокирует выпуск C#-версии.
+          $out = cargo build --release -p w-launcher 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $errs = ($out -split "`n" | Where-Object { $_ -match "^error" } | Select-Object -First 8) -join " | "
+            Write-Host "::error::rust build: $errs"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/w-launcher.exe dist/w-launcher-rust.exe
+
       - name: Package
         shell: pwsh
         run: |

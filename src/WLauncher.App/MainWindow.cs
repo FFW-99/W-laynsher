@@ -322,6 +322,7 @@ namespace WLauncher.App
                         cur.IconIndex = picker.Selected;
                     }
                     SaveData();
+                    RefreshInstanceLink(cur);
                     _loading = true;
                     RebuildList();
                     _loading = false;
@@ -354,11 +355,8 @@ namespace WLauncher.App
                 if (i == null) return;
                 try
                 {
-                    string name = new string(i.Name.ToCharArray()).Trim();
-                    foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch.ToString(), "");
-                    string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + " (W-Launcher).lnk");
-                    ShortcutRefresher.Create(lnk, Path.Combine(BaseDir, "w-launcher.exe"), "--play=" + i.Id, "Играть: " + i.Name);
-                    _status.Text = "Ярлык «" + name + "» создан на рабочем столе.";
+                    WriteInstanceLink(i);
+                    _status.Text = "Ярлык «" + i.Name + "» создан на рабочем столе.";
                 }
                 catch (Exception ex) { _status.Text = "Не удалось создать ярлык: " + ex.Message; }
             };
@@ -480,6 +478,25 @@ namespace WLauncher.App
             _settingsPanel.Children.Add(_skinPreview);
             _settingsPanel.Children.Add(_skinInfo);
             ShowSkin();
+        }
+
+        private static string InstanceLinkPath(Instance i)
+        {
+            string name = i.Name.Trim();
+            foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch.ToString(), "");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + " (W-Launcher).lnk");
+        }
+
+        private void WriteInstanceLink(Instance i)
+        {
+            string ico = IconStore.MakeIco(i);
+            ShortcutRefresher.Create(InstanceLinkPath(i), Path.Combine(BaseDir, "w-launcher.exe"), "--play=" + i.Id, "Играть: " + i.Name, ico);
+        }
+
+        /// <summary>Если ярлык сборки уже есть на рабочем столе, обновляет его значок после смены иконки.</summary>
+        private void RefreshInstanceLink(Instance i)
+        {
+            try { if (File.Exists(InstanceLinkPath(i))) WriteInstanceLink(i); } catch { }
         }
 
         private readonly TextBlock _diskInfo = Theme.Label("", 13, Theme.Text);
@@ -673,6 +690,13 @@ namespace WLauncher.App
             DockPanel.SetDock(trash, Dock.Right);
             dock.Children.Add(trash);
 
+            var make = Theme.Button("Создать сборку", Theme.Gray, Theme.GrayHover, 12, false);
+            make.Margin = new Thickness(0, 0, 10, 0);
+            make.ToolTip = "Новая сборка на основе этой версии: файлы игры заново не скачиваются.";
+            DockPanel.SetDock(make, Dock.Right);
+            dock.Children.Add(make);
+            make.Click += (s, e) => CreateFromVersion(g);
+
             Button resume = null;
             if (!g.Complete)
             {
@@ -743,6 +767,38 @@ namespace WLauncher.App
             };
             if (resume != null) resume.Click += async (s, e) => await ResumeVersionAsync(g);
             return border;
+        }
+
+        private void CreateFromVersion(GameVersion g)
+        {
+            bool vanilla = string.IsNullOrEmpty(g.Loader) || g.Loader == "Vanilla";
+            string baseName = "Minecraft " + g.Mc + (vanilla ? "" : " " + g.Loader);
+            string name = baseName;
+            int n = 2;
+            for (bool taken = true; taken; )
+            {
+                taken = false;
+                foreach (Instance o in _store.Data.Instances) if (o.Name == name) { taken = true; name = baseName + " (" + n++ + ")"; break; }
+            }
+            var ni = new Instance
+            {
+                Id = Guid.NewGuid().ToString("N").Substring(0, 8),
+                Name = name,
+                Version = g.Mc,
+                Loader = vanilla ? "Vanilla" : g.Loader,
+                LoaderVersion = g.LoaderVersion,
+                ResolvedVersion = g.ResolvedVersion,
+                IconIndex = -1,
+                Installed = g.Complete,
+                LoaderDone = g.Complete
+            };
+            _store.Data.Instances.Add(ni);
+            _store.Data.Settings.SelectedId = ni.Id;
+            SaveData();
+            _loading = true; RebuildList(); _loading = false;
+            ShowView(View.Play);
+            ShowSelected();
+            _status.Text = g.Complete ? "Сборка «" + name + "» создана. Можно играть." : "Сборка «" + name + "» создана. Нажмите «Установить», чтобы докачать игру.";
         }
 
         private async Task ResumeVersionAsync(GameVersion g)

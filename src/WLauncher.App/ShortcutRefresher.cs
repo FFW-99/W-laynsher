@@ -60,13 +60,13 @@ namespace WLauncher.App
         }
 
         /// <summary>Создаёт ярлык (на рабочем столе или в меню «Пуск») с аргументами запуска.</summary>
-        public static void Create(string lnkPath, string exe, string args, string description)
+        public static void Create(string lnkPath, string exe, string args, string description, string iconPath = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(lnkPath));
             var link = (IShellLinkW)new ShellLink();
             link.SetPath(exe);
             link.SetWorkingDirectory(Path.GetDirectoryName(exe));
-            link.SetIconLocation(exe, 0);
+            link.SetIconLocation(iconPath ?? exe, 0);
             link.SetDescription(description);
             if (!string.IsNullOrEmpty(args)) link.SetArguments(args);
             ((IPersistFile)link).Save(lnkPath, false);

@@ -70,14 +70,13 @@ jobs:
           $ext = & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/5.0.2 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix extension: $($ext -replace '\r?\n',' | ')"; exit 1 }
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -ext WixToolset.UI.wixext -culture ru-RU -arch x64 -d Version=$ver -d AppDir=out/app -d LicenseFile=installer/license.rtf -d IconFile=assets/icon.ico -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
+          $out = & "$env:USERPROFILE\.dotnet\tools\wix.exe" build installer/w-launcher.wxs -ext WixToolset.UI.wixext -culture ru-RU -arch x64 -d Version=$ver -d AppDir="$((Resolve-Path out/app).Path)" -d LicenseFile=installer/license.rtf -d IconFile=assets/icon.ico -o dist/w-Launcher-Setup.msi 2>&1 | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix build: $($out -replace '\r?\n',' | ')"; exit 1 }
           Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue
 
       - name: Test install and startup (diagnostics)
         shell: pwsh
-        continue-on-error: true
         run: |
           # Ставим MSI как пользователь и пробуем запустить лаунчер; итог выводим аннотациями.
           $msi = (Resolve-Path dist/w-Launcher-Setup.msi).Path
@@ -102,7 +101,7 @@ jobs:
               if (Test-Path $log) { Write-Host "::error::startup crash: $((Get-Content $log -Raw) -replace '\r?\n',' | ')" }
               else { Write-Host "::error::launcher exited with code $($app.ExitCode), no log" }
             } else { Stop-Process $app -Force }
-          } else { Write-Host "::error::w-launcher.exe not found after install" }
+          } else { Write-Host "::error::w-launcher.exe not found after install"; exit 1 }
 
       - name: Keep build files (manual runs)
         uses: actions/upload-artifact@v4

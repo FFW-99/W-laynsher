@@ -12,7 +12,9 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using WLauncher.Core;
 using WLauncher.Core.Data;
+using WLauncher.Core.Modrinth;
 using WLauncher.Core.Game;
 using WLauncher.Core.Nick;
 using WLauncher.Core.Update;
@@ -72,7 +74,8 @@ namespace WLauncher.App
         private readonly ScrollViewer _versionsPanel = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
         private ModsView _modsView;
         private Task<LoaderService.Support> _supportTask;
-        private Process _gameProc;
+        private readonly Dictionary<string, Process> _running = new Dictionary<string, Process>();
+        private readonly HashSet<string> _launching = new HashSet<string>();
         private bool _stopping;
         private Task _pending;
         private readonly Button _versionsButton = Theme.Button("Установленные версии", Theme.Gray, Theme.GrayHover, 13, false);
@@ -82,8 +85,7 @@ namespace WLauncher.App
         private View _view = View.Play;
         private readonly bool _background;
         private bool _loading = true;
-        private enum Mode { None, Installing, Running }
-        private Mode _mode = Mode.None;
+        private bool _installing;
         private string _busyId;
         private CancellationTokenSource _cts;
         private System.Windows.Forms.NotifyIcon _tray;
@@ -102,9 +104,12 @@ namespace WLauncher.App
             }
         }
 
-        public MainWindow(bool background)
+        private readonly string _playId;
+
+        public MainWindow(bool background, string playId = null)
         {
             _background = background;
+            _playId = playId;
             Title = "W-Launcher";
             Width = 1100;
             Height = 680;
@@ -133,6 +138,7 @@ namespace WLauncher.App
             {
                 if (_background) { Hide(); Opacity = 1; ShowInTaskbar = true; }
                 Updater.CleanupOld(BaseDir);
+                if (!string.IsNullOrEmpty(_playId)) Dispatcher.BeginInvoke(new Action(() => PlayById(_playId)));
                 if (!_store.Data.Settings.AutostartInitialized)
                 {
                     // Автозапуск по умолчанию включён; дальше решает галочка в настройках.
@@ -209,7 +215,7 @@ namespace WLauncher.App
             // Одинарный клик только выбирает сборку, игра запускается двойным кликом.
             _list.MouseDoubleClick += async (s, e) =>
             {
-                if (_list.SelectedItem != null && _mode == Mode.None && e.OriginalSource is DependencyObject
+                if (_list.SelectedItem != null && CanStartSelected() && e.OriginalSource is DependencyObject
                     && ItemsControl.ContainerFromElement(_list, (DependencyObject)e.OriginalSource) != null)
                     await ActionAsync();
             };
@@ -338,6 +344,25 @@ namespace WLauncher.App
             _modsButton.Margin = new Thickness(0, 0, 0, 14);
             _modsButton.Click += (s, e) => ShowView(View.Mods);
             _playPanel.Children.Add(_modsButton);
+            var instLink = Theme.Button("Ярлык сборки на рабочий стол", Theme.Gray, Theme.GrayHover, 12, false);
+            instLink.HorizontalAlignment = HorizontalAlignment.Left;
+            instLink.Margin = new Thickness(0, 0, 0, 14);
+            instLink.ToolTip = "Двойной клик по ярлыку сразу запустит эту сборку.";
+            instLink.Click += (s, e) =>
+            {
+                Instance i = Selected;
+                if (i == null) return;
+                try
+                {
+                    string name = new string(i.Name.ToCharArray()).Trim();
+                    foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch.ToString(), "");
+                    string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + " (W-Launcher).lnk");
+                    ShortcutRefresher.Create(lnk, Path.Combine(BaseDir, "w-launcher.exe"), "--play=" + i.Id, "Играть: " + i.Name);
+                    _status.Text = "Ярлык «" + name + "» создан на рабочем столе.";
+                }
+                catch (Exception ex) { _status.Text = "Не удалось создать ярлык: " + ex.Message; }
+            };
+            _playPanel.Children.Add(instLink);
             _playPanel.Children.Add(_deleteButton);
             _playPanel.Children.Add(_empty);
         }
@@ -388,6 +413,38 @@ namespace WLauncher.App
             };
             _settingsPanel.Children.Add(_autostart);
 
+            var linkTitle = Theme.Label("Ярлыки лаунчера", 14, Theme.TextDim);
+            linkTitle.Margin = new Thickness(0, 24, 0, 4);
+            _settingsPanel.Children.Add(linkTitle);
+            var linkRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var deskBtn = Theme.Button("На рабочий стол", Theme.Gray, Theme.GrayHover, 12, false);
+            var menuBtn = Theme.Button("В меню «Пуск»", Theme.Gray, Theme.GrayHover, 12, false);
+            menuBtn.Margin = new Thickness(8, 0, 0, 0);
+            deskBtn.Click += (s, e) => MakeLauncherLink(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "рабочем столе");
+            menuBtn.Click += (s, e) => MakeLauncherLink(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "меню «Пуск»");
+            linkRow.Children.Add(deskBtn);
+            linkRow.Children.Add(menuBtn);
+            _settingsPanel.Children.Add(linkRow);
+            _settingsPanel.Children.Add(Theme.Label("Чтобы закрепить на панели задач: найдите W-Launcher в «Пуске», правая кнопка → «Закрепить на панели задач».", 12, Theme.TextDim));
+
+            var diskTitle = Theme.Label("Место на диске", 14, Theme.TextDim);
+            diskTitle.Margin = new Thickness(0, 24, 0, 4);
+            _settingsPanel.Children.Add(diskTitle);
+            _settingsPanel.Children.Add(_diskInfo);
+            var logBtn = Theme.Button("Открыть журнал (если что-то не работает)", Theme.Gray, Theme.GrayHover, 12, false);
+            logBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            logBtn.Margin = new Thickness(0, 8, 0, 0);
+            logBtn.Click += (s, e) =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(Log.Dir);
+                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Log.Dir + "\"") { UseShellExecute = false });
+                }
+                catch (Exception ex) { _status.Text = "Не удалось открыть папку журнала: " + ex.Message; }
+            };
+            _settingsPanel.Children.Add(logBtn);
+
             var rustTitle = Theme.Label("Проверка Rust-версии", 14, Theme.TextDim);
             rustTitle.Margin = new Thickness(0, 24, 0, 4);
             _settingsPanel.Children.Add(rustTitle);
@@ -396,9 +453,14 @@ namespace WLauncher.App
             rustBtn.Click += (s, e) =>
             {
                 string rust = Path.Combine(BaseDir, "w-launcher-rust.exe");
-                if (!File.Exists(rust)) { _status.Text = "Rust-версия не найдена рядом с лаунчером (обновите лаунчер)."; return; }
-                try { Process.Start(new ProcessStartInfo(rust) { WorkingDirectory = BaseDir, UseShellExecute = false }); }
-                catch (Exception ex) { _status.Text = "Rust-версия не запустилась: " + ex.Message; }
+                if (!File.Exists(rust)) { MessageBox.Show(this, "Rust-версия не найдена рядом с лаунчером. Обновите лаунчер.", "Rust-версия", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                try
+                {
+                    Process.Start(new ProcessStartInfo(rust) { WorkingDirectory = BaseDir, UseShellExecute = false });
+                    Log.Write("Запущена Rust-версия");
+                    MessageBox.Show(this, "Rust-версия запускается. Windows может проверять новый файл до нескольких минут — окно появится само, ничего нажимать не нужно.", "Rust-версия", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex) { MessageBox.Show(this, "Rust-версия не запустилась: " + ex.Message, "Rust-версия", MessageBoxButton.OK, MessageBoxImage.Warning); }
             };
             _settingsPanel.Children.Add(rustBtn);
 
@@ -420,6 +482,45 @@ namespace WLauncher.App
             ShowSkin();
         }
 
+        private readonly TextBlock _diskInfo = Theme.Label("", 13, Theme.Text);
+
+        private void MakeLauncherLink(string dir, string where)
+        {
+            try
+            {
+                ShortcutRefresher.Create(Path.Combine(dir, "W-Launcher.lnk"), Path.Combine(BaseDir, "w-launcher.exe"), null, "W-Launcher");
+                _status.Text = "Ярлык создан на " + where + ".";
+            }
+            catch (Exception ex) { _status.Text = "Не удалось создать ярлык: " + ex.Message; }
+        }
+
+        private void RefreshDisk()
+        {
+            _diskInfo.Text = "Считаю…";
+            Task.Run(() =>
+            {
+                long shared = SizeService.DirSize(Paths.Shared);
+                long inst = SizeService.DirSize(Path.Combine(Paths.Root, "instances"));
+                long cache = SizeService.DirSize(Path.Combine(Paths.Root, "cache"));
+                return "Файлы игры (общие для всех сборок): " + SizeService.Format(shared)
+                    + "\nСборки (миры, моды, настройки): " + SizeService.Format(inst)
+                    + "\nКэш модов: " + SizeService.Format(cache)
+                    + "\nВсего: " + SizeService.Format(shared + inst + cache);
+            }).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => _diskInfo.Text = t.Status == TaskStatus.RanToCompletion ? t.Result : "Не удалось посчитать.")));
+        }
+
+        private void PlayById(string id)
+        {
+            foreach (Instance i in _store.Data.Instances)
+            {
+                if (i.Id != id) continue;
+                _store.Data.Settings.SelectedId = i.Id;
+                _loading = true; RebuildList(); _loading = false; ShowSelected();
+                if (i.Installed && CanStartSelected()) { var ignored = ActionAsync(); }
+                return;
+            }
+        }
+
         private void ShowTab(bool settings)
         {
             ShowView(settings ? View.Settings : View.Play);
@@ -436,6 +537,7 @@ namespace WLauncher.App
             _versionsButton.Background = Theme.Brush(v == View.Versions ? Theme.Green : Theme.Gray);
             if (v == View.Versions) RebuildVersions();
             if (v == View.Mods) _modsView.Refresh();
+            if (v == View.Settings) RefreshDisk();
         }
 
         // ---------- Установленные версии ----------
@@ -576,7 +678,7 @@ namespace WLauncher.App
             {
                 resume = Theme.Button("Возобновить", Theme.Green, Theme.GreenHover, 12);
                 resume.Margin = new Thickness(0, 0, 10, 0);
-                resume.IsEnabled = _mode == Mode.None;
+                resume.IsEnabled = !_installing;
                 DockPanel.SetDock(resume, Dock.Right);
                 dock.Children.Add(resume);
             }
@@ -593,12 +695,18 @@ namespace WLauncher.App
             var state = Theme.Label(g.Complete ? "Установлена" : "Не докачана", 12, g.Complete ? Theme.TextDim : Theme.Brush("#e0b040"));
             text.Children.Add(title);
             text.Children.Add(state);
+            string vid = !string.IsNullOrEmpty(g.ResolvedVersion) ? g.ResolvedVersion : g.Mc;
+            Task.Run(() => SizeService.DirSize(Path.Combine(Paths.Shared, "versions", vid))).ContinueWith(t =>
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result > 0) state.Text += "  •  " + SizeService.Format(t.Result);
+                })));
             dock.Children.Add(text);
             border.Child = dock;
 
             trash.Click += async (s, e) =>
             {
-                if (_mode == Mode.Installing)
+                if (_installing)
                 {
                     _status.Text = "Сначала дождитесь конца загрузки или остановите её.";
                     return;
@@ -639,7 +747,7 @@ namespace WLauncher.App
 
         private async Task ResumeVersionAsync(GameVersion g)
         {
-            if (_mode != Mode.None) return;
+            if (_installing) return;
             Instance inst = null;
             foreach (Instance i in _store.Data.Instances)
                 if (g.Same(i.Version, i.Loader, i.LoaderVersion)) { inst = i; break; }
@@ -694,6 +802,10 @@ namespace WLauncher.App
             _instIcon.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _skinInst.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _modsButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            bool modsOk = has && inst.Loader != "Vanilla" && !string.IsNullOrEmpty(inst.Loader);
+            _modsButton.IsEnabled = modsOk;
+            _modsButton.Opacity = modsOk ? 1.0 : 0.4;
+            _modsButton.ToolTip = modsOk ? null : "Для этой сборки моды недоступны: выберите загрузчик (Fabric, Quilt, Forge или NeoForge).";
             if (!has) _skinInstReset.Visibility = Visibility.Collapsed;
             _empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             if (has)
@@ -706,6 +818,17 @@ namespace WLauncher.App
                 string last = inst.LastPlayedUnix > 0
                     ? DateTimeOffset.FromUnixTimeSeconds(inst.LastPlayedUnix).LocalDateTime.ToString("dd.MM.yyyy HH:mm")
                     : "ещё не запускалась";
+                string sizeKey = inst.Id;
+                Task.Run(() => SizeService.DirSize(Paths.InstanceDir(sizeKey))).ContinueWith(t =>
+                {
+                    long b = t.Status == TaskStatus.RanToCompletion ? t.Result : 0;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        Instance cur = Selected;
+                        if (cur != null && cur.Id == sizeKey && !_stats.Text.Contains("Размер"))
+                            _stats.Text += "\nРазмер сборки (миры, моды, настройки): " + SizeService.Format(b);
+                    }));
+                });
                 _stats.Text = "Наиграно: " + FormatTime(inst.PlaySeconds) + "\nЗапусков: " + inst.Launches + "\nПоследний запуск: " + last;
             }
             RefreshPlay();
@@ -744,7 +867,7 @@ namespace WLauncher.App
         private void DeleteSelected()
         {
             Instance inst = Selected;
-            if (inst == null || _busyId == inst.Id) return;
+            if (inst == null || _busyId == inst.Id || _running.ContainsKey(inst.Id) || _launching.Contains(inst.Id)) { _status.Text = "Сначала остановите игру или загрузку этой сборки."; return; }
             MessageBoxResult r = MessageBox.Show(this,
                 "Удалить сборку «" + inst.Name + "»?\n\nВместе с ней удалятся её файлы (миры, моды, настройки игры). Это нельзя отменить.",
                 "Удаление сборки", MessageBoxButton.YesNo, MessageBoxImage.Warning);
@@ -878,7 +1001,7 @@ namespace WLauncher.App
 
         private void ShowDetails()
         {
-            if (_mode != Mode.Installing) return;
+            if (!_installing) return;
             var w = new DownloadDetailsWindow(this, _game.Stats);
             w.ShowDialog();
         }
@@ -900,32 +1023,48 @@ namespace WLauncher.App
 
         // ---------- Установка и запуск игры ----------
 
+        private bool IsRunning(Instance inst) { return inst != null && _running.ContainsKey(inst.Id); }
+
+        private bool CanStartSelected()
+        {
+            Instance inst = Selected;
+            if (inst == null) return false;
+            if (_running.ContainsKey(inst.Id) || _launching.Contains(inst.Id)) return false;
+            if (_installing) return inst.Installed && _busyId != inst.Id;
+            return true;
+        }
+
         private void RefreshPlay()
         {
             Instance inst = Selected;
             bool has = inst != null;
             _newButton.IsEnabled = true;
-            _deleteButton.IsEnabled = has && _busyId != inst.Id;
-            bool mine = has && inst.Id == _busyId;
-            if (_mode == Mode.Installing && mine)
+            _deleteButton.IsEnabled = has && _busyId != inst.Id && !IsRunning(inst) && !_launching.Contains(inst.Id);
+            if (!has) { _playButton.Content = "ИГРАТЬ"; _playButton.IsEnabled = false; return; }
+            if (_installing && _busyId == inst.Id)
             {
                 _playButton.Content = _stopping ? "ОСТАНАВЛИВАЮ…" : "ОСТАНОВИТЬ";
                 _playButton.IsEnabled = !_stopping;
             }
-            else if (_mode == Mode.Running && mine)
+            else if (IsRunning(inst))
             {
                 _playButton.Content = "ОСТАНОВИТЬ ИГРУ";
                 _playButton.IsEnabled = true;
             }
-            else if (_mode != Mode.None)
+            else if (_launching.Contains(inst.Id))
             {
-                _playButton.Content = _mode == Mode.Running ? "ИГРА ЗАПУЩЕНА" : "ИДЁТ ЗАГРУЗКА…";
+                _playButton.Content = "ЗАПУСК…";
                 _playButton.IsEnabled = false;
+            }
+            else if (!inst.Installed)
+            {
+                _playButton.Content = _installing ? "ИДЁТ ЗАГРУЗКА…" : "УСТАНОВИТЬ";
+                _playButton.IsEnabled = !_installing;
             }
             else
             {
-                _playButton.Content = has && !inst.Installed ? "УСТАНОВИТЬ" : "ИГРАТЬ";
-                _playButton.IsEnabled = has;
+                _playButton.Content = "ИГРАТЬ";
+                _playButton.IsEnabled = true;
             }
         }
 
@@ -933,7 +1072,7 @@ namespace WLauncher.App
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_mode != Mode.Installing && _mode != Mode.Running) return;
+                if (!_installing) return;
                 _status.Text = text;
                 _progress.IsIndeterminate = pct < 0;
                 if (pct >= 0)
@@ -941,7 +1080,7 @@ namespace WLauncher.App
                     _progress.Value = pct;
                     _percentLabel.Text = pct + "%";
                 }
-                _percentLabel.Visibility = _mode == Mode.Installing && pct >= 0 ? Visibility.Visible : Visibility.Collapsed;
+                _percentLabel.Visibility = pct >= 0 ? Visibility.Visible : Visibility.Collapsed;
             }), DispatcherPriority.Background);
         }
 
@@ -949,7 +1088,7 @@ namespace WLauncher.App
         {
             Instance inst = Selected;
             if (inst == null) return;
-            if (_mode == Mode.Installing)
+            if (_installing && _busyId == inst.Id)
             {
                 if (_cts != null && !_stopping)
                 {
@@ -960,13 +1099,19 @@ namespace WLauncher.App
                 }
                 return;
             }
-            if (_mode == Mode.Running)
+            Process running;
+            if (_running.TryGetValue(inst.Id, out running))
             {
-                try { if (_gameProc != null && !_gameProc.HasExited) _gameProc.Kill(); }
+                try { if (!running.HasExited) running.Kill(); }
                 catch (Exception ex) { _status.Text = "Не удалось остановить игру: " + ex.Message; }
                 return;
             }
-            if (!inst.Installed) await InstallAsync(inst);
+            if (_launching.Contains(inst.Id)) return;
+            if (!inst.Installed)
+            {
+                if (_installing) return;
+                await InstallAsync(inst);
+            }
             else await PlayAsync(inst);
         }
 
@@ -987,9 +1132,10 @@ namespace WLauncher.App
         private void BeginBusy(Instance inst, string status)
         {
             _busyId = inst.Id;
-            _mode = Mode.Installing;
+            _installing = true;
             _stopping = false;
             _cts = new CancellationTokenSource();
+            _progress.IsIndeterminate = false;
             _progress.Value = 0;
             _progress.Visibility = Visibility.Visible;
             _status.Text = status;
@@ -999,7 +1145,7 @@ namespace WLauncher.App
         private void EndBusy()
         {
             _stopping = false;
-            _mode = Mode.None;
+            _installing = false;
             _busyId = null;
             if (_cts != null) { _cts.Dispose(); _cts = null; }
             _progress.IsIndeterminate = false;
@@ -1015,12 +1161,19 @@ namespace WLauncher.App
         {
             BeginBusy(inst, "Начинаю загрузку…");
             Track(inst, false);
+            Log.Write("Установка: " + inst.Name + " (" + inst.Version + " " + inst.Loader + ")");
             try
             {
                 CancellationToken ct = _cts.Token;
                 await RunStoppable<bool>(async c => { await _game.InstallAsync(inst, Report, c); return true; }, ct);
                 Track(inst, true);
+                if (inst.Id != "_resume")
+                {
+                    await ModrinthClient.EnsureFabricApiAsync(inst, t => Dispatcher.BeginInvoke(new Action(() => { if (_installing) _status.Text = t; })), ct);
+                    SaveData();
+                }
                 _status.Text = "«" + inst.Name + "» установлена. Можно играть.";
+                Log.Write("Установлено: " + inst.Name);
             }
             catch (OperationCanceledException)
             {
@@ -1030,6 +1183,7 @@ namespace WLauncher.App
             catch (Exception ex)
             {
                 Track(inst, false);
+                Log.Write("Ошибка установки: " + ex);
                 _status.Text = "Не удалось установить: " + ex.Message;
             }
             finally
@@ -1046,38 +1200,43 @@ namespace WLauncher.App
                 _status.Text = "Задайте ник в «Настройках».";
                 return;
             }
-            BeginBusy(inst, "Подготовка…");
+            _launching.Add(inst.Id);
+            RefreshPlay();
+            if (!_installing) _status.Text = "Подготовка…";
             bool launched = false;
             try
             {
-                CancellationToken ct = _cts.Token;
-                Process proc = await RunStoppable<Process>(c => _game.PrepareAsync(inst, _store.Data.Settings, Report, c), ct);
+                // Fabric API для старых сборок: быстро и без ошибок, если интернета нет.
+                if (!inst.FabricApiDone && (inst.Loader == "Fabric" || inst.Loader == "Quilt"))
+                {
+                    Task fa = Task.Run(() => ModrinthClient.EnsureFabricApiAsync(inst, t => { }, CancellationToken.None));
+                    await Task.WhenAny(fa, Task.Delay(8000));
+                    SaveData();
+                }
+                Action<string, int> rep = (t, p) => Dispatcher.BeginInvoke(new Action(() => { if (!_installing && Selected == inst) _status.Text = t; }));
+                Process proc = await Task.Run(() => _game.PrepareAsync(inst, _store.Data.Settings, rep, CancellationToken.None));
                 DateTime started = DateTime.UtcNow;
                 proc.EnableRaisingEvents = true;
                 proc.Exited += (s, e) => Dispatcher.BeginInvoke(new Action(() => OnGameExited(inst, started, proc)));
                 proc.Start();
                 launched = true;
-                _gameProc = proc;
-                _mode = Mode.Running;
-                _progress.Visibility = Visibility.Collapsed;
-                _percentLabel.Visibility = Visibility.Collapsed;
+                _running[inst.Id] = proc;
                 inst.Launches++;
                 inst.LastPlayedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 SaveData();
-                ShowSelected();
-                _status.Text = "Игра запущена.";
-            }
-            catch (OperationCanceledException)
-            {
-                _status.Text = "Запуск отменён.";
+                Log.Write("Игра запущена: " + inst.Name);
+                if (!_installing) _status.Text = "Игра запущена.";
             }
             catch (Exception ex)
             {
+                Log.Write("Ошибка запуска: " + ex);
                 _status.Text = "Не удалось запустить: " + ex.Message;
             }
             finally
             {
-                if (!launched) EndBusy();
+                _launching.Remove(inst.Id);
+                RefreshPlay();
+                if (launched) ShowSelected();
             }
         }
 
@@ -1085,23 +1244,19 @@ namespace WLauncher.App
         {
             long played = (long)(DateTime.UtcNow - started).TotalSeconds;
             if (played > 0) inst.PlaySeconds += played;
+            _running.Remove(inst.Id);
             SaveData();
             int code = 0;
             try { code = proc.ExitCode; } catch { }
-            _status.Text = code == 0
-                ? "Игра закрыта. Сыграно: " + FormatTime(played) + "."
-                : "Игра закрылась с кодом " + code + ". Сыграно: " + FormatTime(played) + ".";
-            FinishPlaying();
+            if (!_installing)
+                _status.Text = code == 0
+                    ? "Игра закрыта. Сыграно: " + FormatTime(played) + "."
+                    : "Игра закрылась с кодом " + code + ". Сыграно: " + FormatTime(played) + ". Подробности: Настройки → Открыть журнал.";
+            Log.Write("Игра закрыта (" + inst.Name + "), код " + code);
             _loading = true;
             RebuildList();
             _loading = false;
             ShowSelected();
-        }
-
-        private void FinishPlaying()
-        {
-            _gameProc = null;
-            EndBusy();
         }
 
         // ---------- Фон и значок в трее ----------
@@ -1129,7 +1284,14 @@ namespace WLauncher.App
                     while (true)
                     {
                         ev.WaitOne();
-                        Dispatcher.BeginInvoke(new Action(ShowFromTray));
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            string req = Path.Combine(Paths.Root, "play.request");
+                            string id = null;
+                            try { if (File.Exists(req)) { id = File.ReadAllText(req).Trim(); File.Delete(req); } } catch { }
+                            if (!string.IsNullOrEmpty(id)) PlayById(id);
+                            else ShowFromTray();
+                        }));
                     }
                 }
                 catch { }
@@ -1243,23 +1405,36 @@ namespace WLauncher.App
             _bannerButton.IsEnabled = false;
             _checkButton.IsEnabled = false;
             _updateStatus.Text = "Скачиваю обновление…";
+            var win = new UpdateWindow(this, _update.Tag);
+            win.Show();
+            bool restart = false;
             try
             {
-                await Updater.ApplyAsync(_update, BaseDir);
+                Log.Write("Обновление до " + _update.Tag);
+                await Updater.ApplyAsync(_update, BaseDir, (d, t) => Dispatcher.BeginInvoke(new Action(() => win.SetProgress(d, t))));
                 _readyTag = _update.Tag;
                 _update = null;
-                _updateStatus.Text = "Обновлено до " + _readyTag + ". Перезапустите лаунчер.";
-                ShowBanner("Лаунчер обновлён до " + _readyTag + ".", "Перезапустить сейчас");
+                win.SetText("Устанавливаю и перезапускаю…", true);
+                _updateStatus.Text = "Обновлено до " + _readyTag + ".";
+                restart = true;
             }
             catch (Exception ex)
             {
+                Log.Write("Обновление не удалось: " + ex);
                 _updateStatus.Text = "Не удалось обновить: " + ex.Message;
+                win.CloseNow();
             }
             finally
             {
                 _updateBusy = false;
                 _bannerButton.IsEnabled = true;
                 _checkButton.IsEnabled = true;
+            }
+            if (restart)
+            {
+                await Task.Delay(700);
+                Restart();
+                win.CloseNow();
             }
         }
 
@@ -1276,7 +1451,7 @@ namespace WLauncher.App
             string exe = Path.Combine(BaseDir, "w-launcher.exe");
             try
             {
-                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir, UseShellExecute = false, Arguments = "--restarted" });
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = BaseDir, UseShellExecute = false, Arguments = "--restarted --wait-pid=" + Process.GetCurrentProcess().Id });
             }
             catch (Exception ex)
             {

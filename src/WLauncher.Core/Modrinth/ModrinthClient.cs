@@ -150,12 +150,22 @@ namespace WLauncher.Core.Modrinth
             Directory.CreateDirectory(modsDir);
             string target = Path.Combine(modsDir, fileName);
             string tmp = target + ".part";
-            using (HttpResponseMessage resp = await Http.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            // Общий кэш модов: файл, который уже скачивали для другой сборки, не качается повторно.
+            string cacheDir = Path.Combine(Paths.Root, "cache", "mods");
+            string cached = string.IsNullOrEmpty(sha1) ? null : Path.Combine(cacheDir, sha1.ToLowerInvariant() + ".jar");
+            if (cached != null && File.Exists(cached))
             {
-                resp.EnsureSuccessStatusCode();
-                using (Stream src = await resp.Content.ReadAsStreamAsync())
-                using (var dst = File.Create(tmp))
-                    await src.CopyToAsync(dst, 81920, ct);
+                File.Copy(cached, tmp, true);
+            }
+            else
+            {
+                using (HttpResponseMessage resp = await Http.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    using (Stream src = await resp.Content.ReadAsStreamAsync())
+                    using (var dst = File.Create(tmp))
+                        await src.CopyToAsync(dst, 81920, ct);
+                }
             }
             if (!string.IsNullOrEmpty(sha1))
             {
@@ -174,10 +184,39 @@ namespace WLauncher.Core.Modrinth
                     throw new InvalidOperationException("Файл «" + title + "» скачался с ошибкой (не совпала контрольная сумма). Попробуйте ещё раз.");
                 }
             }
+            try
+            {
+                if (cached != null && !File.Exists(cached)) { Directory.CreateDirectory(cacheDir); File.Copy(tmp, cached, true); }
+            }
+            catch { }
             if (File.Exists(target)) File.Delete(target);
             File.Move(tmp, target);
             inst.Mods.Add(new ModEntry { ProjectId = projectId, VersionId = Convert.ToString(ver["id"]), Title = title, File = fileName, Sha1 = sha1 });
             done.Add(title);
+        }
+
+        /// <summary>Для сборок Fabric/Quilt ставит Fabric API (его можно потом удалить, повторно он не вернётся).</summary>
+        public static async Task EnsureFabricApiAsync(Instance inst, Action<string> status, CancellationToken ct)
+        {
+            if (inst.FabricApiDone) return;
+            if (inst.Loader != "Fabric" && inst.Loader != "Quilt") return;
+            string project = inst.Loader == "Fabric" ? "P7dR8mSH" : "qvIfYCYJ";
+            try
+            {
+                status("Устанавливаю " + (inst.Loader == "Fabric" ? "Fabric API" : "Quilted Fabric API") + "…");
+                await InstallOneAsync(inst, project, inst.Loader == "Fabric" ? "Fabric API" : "Quilted Fabric API", status, ct, new List<string>(), 0);
+                inst.FabricApiDone = true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Для этой версии игры такого мода нет, больше не пытаемся.
+                Log.Write("Fabric API: " + ex.Message);
+                inst.FabricApiDone = true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Fabric API не установлен (попробуем позже): " + ex.Message);
+            }
         }
 
         private static async Task<string> GetTitleAsync(string projectId)

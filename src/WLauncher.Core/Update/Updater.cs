@@ -93,12 +93,13 @@ namespace WLauncher.Core.Update
         }
 
         /// <summary>Скачивает архив и распаковывает поверх программы. Запущенные файлы переименовываются в .old.</summary>
-        public static async Task ApplyAsync(UpdateInfo info, string installDir)
+        public static async Task ApplyAsync(UpdateInfo info, string installDir, Action<long, long> progress = null)
         {
             PrepareNetwork();
             string zip = Path.Combine(Path.GetTempPath(), "w-launcher-update.zip");
             using (WebClient wc = NewClient())
             {
+                if (progress != null) wc.DownloadProgressChanged += (s, e) => progress(e.BytesReceived, e.TotalBytesToReceive);
                 await wc.DownloadFileTaskAsync(new Uri(info.Url), zip);
             }
             await Task.Run(() => Extract(zip, installDir));

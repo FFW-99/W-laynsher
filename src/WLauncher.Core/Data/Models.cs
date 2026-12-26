@@ -20,6 +20,7 @@ namespace WLauncher.Core.Data
         public string ResolvedVersion { get; set; }
         public int IconIndex { get; set; } = -1;
         public string CustomIcon { get; set; }
+        public bool FabricApiDone { get; set; }
         public bool LoaderDone { get; set; }
         public List<ModEntry> Mods { get; set; } = new List<ModEntry>();
     }

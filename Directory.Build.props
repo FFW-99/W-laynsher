@@ -1,7 +1,7 @@
 <Project>
   <!-- Единственное место, где задаётся версия лаунчера и установщика. -->
   <PropertyGroup>
-    <Version>0.4.7</Version>
+    <Version>0.4.8</Version>
     <Authors>FFW</Authors>
     <Company>FFW</Company>
     <Product>W-Launcher</Product>

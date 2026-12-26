@@ -16,12 +16,35 @@ namespace WLauncher.App
 
             // Лаунчер живёт в трее, поэтому второй экземпляр не запускаем, а показываем уже работающий.
             bool restarted = Array.IndexOf(args, "--restarted") >= 0;
+            string playId = null;
+            foreach (string a in args)
+            {
+                if (a.StartsWith("--wait-pid=", StringComparison.Ordinal))
+                {
+                    // После обновления дожидаемся закрытия старой версии, а если она зависла — закрываем принудительно.
+                    int pid;
+                    if (int.TryParse(a.Substring(11), out pid))
+                    {
+                        try
+                        {
+                            var old = System.Diagnostics.Process.GetProcessById(pid);
+                            if (!old.WaitForExit(8000)) { old.Kill(); old.WaitForExit(5000); }
+                        }
+                        catch { }
+                    }
+                }
+                else if (a.StartsWith("--play=", StringComparison.Ordinal)) playId = a.Substring(7);
+            }
             var mutex = new Mutex(false, "Local\\WLauncher-FFW-Main");
             bool owned;
             try { owned = mutex.WaitOne(restarted ? 20000 : 0); }
             catch (AbandonedMutexException) { owned = true; }
             if (!owned)
             {
+                if (playId != null)
+                {
+                    try { System.IO.File.WriteAllText(System.IO.Path.Combine(WLauncher.Core.Data.Paths.Root, "play.request"), playId); } catch { }
+                }
                 try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { }
                 return;
             }
@@ -35,7 +58,7 @@ namespace WLauncher.App
                     CrashReport.Show("W-Launcher: ошибка", e.Exception.ToString());
                     e.Handled = true;
                 };
-                var window = new MainWindow(background);
+                var window = new MainWindow(background, playId);
                 window.Show();
                 app.Run();
             }

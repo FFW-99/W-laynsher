@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -184,6 +185,7 @@ namespace WLauncher.Core.Game
                 {
                     if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     attempt++;
+                    Log.Write("Установка «" + inst.Name + "» (" + inst.Version + " " + inst.Loader + "), попытка " + attempt + ": " + ex);
                     if (attempt > 40) throw;
                     int wait = Math.Min(60, 3 * attempt);
                     string why = ex is OperationCanceledException ? "загрузка зависла" : Short(ex);
@@ -202,7 +204,7 @@ namespace WLauncher.Core.Game
             return m.Length > 80 ? m.Substring(0, 80) + "…" : m;
         }
 
-        private void Hook(MinecraftLauncher launcher, Action<string, int> progress)
+        private void Hook(MinecraftLauncher launcher, Action<string, int> progress, bool track = true)
         {
             var clock = Stopwatch.StartNew();
             long last = -1000;
@@ -210,34 +212,63 @@ namespace WLauncher.Core.Game
             launcher.ByteProgressChanged += (sender, e) =>
             {
                 Touch();
-                Stats.SetBytes(e.ProgressedBytes, e.TotalBytes);
+                if (track) Stats.SetBytes(e.ProgressedBytes, e.TotalBytes);
             };
             launcher.FileProgressChanged += (sender, e) =>
             {
                 Touch();
-                Stats.SetFiles(e.Name, e.ProgressedTasks, e.TotalTasks);
+                if (track) Stats.SetFiles(e.Name, e.ProgressedTasks, e.TotalTasks);
                 long now = clock.ElapsedMilliseconds;
                 if (now - last < 150 && e.ProgressedTasks < e.TotalTasks) return;
                 last = now;
-                string cur, stage; long d, t; int df, tf, pct;
-                Stats.Snapshot(out stage, out cur, out d, out t, out df, out tf, out pct);
+                int pct = e.TotalTasks > 0 ? (int)(e.ProgressedTasks * 100L / e.TotalTasks) : 0;
+                if (track)
+                {
+                    string cur, stage; long d, t; int df, tf;
+                    Stats.Snapshot(out stage, out cur, out d, out t, out df, out tf, out pct);
+                }
                 progress("Загрузка: " + e.Name, pct);
             };
         }
 
-        /// <summary>Готовит процесс запуска уже установленной сборки.</summary>
+        private static HttpClient _probe;
+
+        /// <summary>Быстрая проверка интернета: без неё игру собираем из локальных файлов.</summary>
+        private static async Task<bool> IsOnlineAsync()
+        {
+            try
+            {
+                if (_probe == null) _probe = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+                using (var r = await _probe.GetAsync("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", HttpCompletionOption.ResponseHeadersRead))
+                    return r.IsSuccessStatusCode;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Готовит процесс запуска установленной сборки; без интернета работает из уже скачанных файлов.</summary>
         public async Task<Process> PrepareAsync(Instance inst, LauncherSettings settings, Action<string, int> progress, CancellationToken ct)
         {
             string id = !string.IsNullOrEmpty(inst.ResolvedVersion) ? inst.ResolvedVersion : await ResolveVersionAsync(inst, progress, ct);
             SkinService.Apply(inst, settings);
             var launcher = new MinecraftLauncher(InstancePath(inst));
-            Hook(launcher, progress);
+            Hook(launcher, progress, false);
             var option = new MLaunchOption
             {
                 Session = MSession.CreateOfflineSession(NickFormat.Strip(settings.Nickname)),
                 MaximumRamMb = settings.MaxRamMb
             };
-            return await launcher.InstallAndBuildProcessAsync(id, option);
+            bool online = await IsOnlineAsync();
+            if (!inst.Installed || online)
+            {
+                try { return await launcher.InstallAndBuildProcessAsync(id, option); }
+                catch (Exception ex)
+                {
+                    Log.Write("Запуск с проверкой файлов не удался (" + ex.Message + "), пробую из локальных файлов.");
+                    if (!inst.Installed) throw;
+                }
+            }
+            Log.Write("Запуск без интернета/проверки: " + id);
+            return await launcher.BuildProcessAsync(id, option);
         }
     }
 }

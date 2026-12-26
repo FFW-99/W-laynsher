@@ -379,6 +379,20 @@ namespace WLauncher.App
             };
             _settingsPanel.Children.Add(_autostart);
 
+            var rustTitle = Theme.Label("Проверка Rust-версии", 14, Theme.TextDim);
+            rustTitle.Margin = new Thickness(0, 24, 0, 4);
+            _settingsPanel.Children.Add(rustTitle);
+            var rustBtn = Theme.Button("Открыть Rust-версию (тест)", Theme.Gray, Theme.GrayHover, 12, false);
+            rustBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            rustBtn.Click += (s, e) =>
+            {
+                string rust = Path.Combine(BaseDir, "w-launcher-rust.exe");
+                if (!File.Exists(rust)) { _status.Text = "Rust-версия не найдена рядом с лаунчером (обновите лаунчер)."; return; }
+                try { Process.Start(new ProcessStartInfo(rust) { WorkingDirectory = BaseDir, UseShellExecute = false }); }
+                catch (Exception ex) { _status.Text = "Rust-версия не запустилась: " + ex.Message; }
+            };
+            _settingsPanel.Children.Add(rustBtn);
+
             var skinTitle = Theme.Label("Скин (во всех сборках)", 14, Theme.TextDim);
             skinTitle.Margin = new Thickness(0, 24, 0, 4);
             _settingsPanel.Children.Add(skinTitle);

@@ -81,6 +81,12 @@ jobs:
             Write-Host "::error::rust exe exited, code=$($app.ExitCode) (hex $('{0:X}' -f $app.ExitCode)); stderr=[$err]; stdout=[$out]; logs=[$log]"
           } else { Write-Host "::notice::rust exe alive after 15s"; Stop-Process $app -Force }
 
+      - name: Add Rust exe to app folder
+        shell: pwsh
+        run: |
+          # Rust-версия ставится рядом установщиком Windows (без метки «скачано из интернета»).
+          if (Test-Path dist/w-launcher-rust.exe) { Copy-Item dist/w-launcher-rust.exe out/app/w-launcher-rust.exe }
+
       - name: Package
         shell: pwsh
         run: |

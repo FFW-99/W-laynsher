@@ -66,6 +66,21 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/w-launcher.exe dist/w-launcher-rust.exe
 
+      - name: Test Rust exe startup (diagnostics)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          if (-not (Test-Path dist/w-launcher-rust.exe)) { Write-Host "::error::rust exe missing"; exit 0 }
+          $exe = (Resolve-Path dist/w-launcher-rust.exe).Path
+          $app = Start-Process $exe -PassThru -RedirectStandardError rust-err.txt -RedirectStandardOutput rust-out.txt
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) {
+            $err = ""; if (Test-Path rust-err.txt) { $err = (Get-Content rust-err.txt -Raw) -replace '\r?\n',' | ' }
+            $out = ""; if (Test-Path rust-out.txt) { $out = (Get-Content rust-out.txt -Raw) -replace '\r?\n',' | ' }
+            $log = Get-ChildItem -Path $env:APPDATA,$env:LOCALAPPDATA,$env:TEMP -Recurse -Include "*crash*","*error*" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-3) } | Select-Object -First 3 | ForEach-Object { "$($_.FullName): " + ((Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -replace '\r?\n',' | ') }
+            Write-Host "::error::rust exe exited, code=$($app.ExitCode) (hex $('{0:X}' -f $app.ExitCode)); stderr=[$err]; stdout=[$out]; logs=[$log]"
+          } else { Write-Host "::notice::rust exe alive after 15s"; Stop-Process $app -Force }
+
       - name: Package
         shell: pwsh
         run: |

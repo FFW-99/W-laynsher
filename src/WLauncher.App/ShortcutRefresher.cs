@@ -54,7 +54,7 @@ namespace WLauncher.App
                 changed |= Fix(Path.Combine(menu, "W-Launcher.lnk"), Path.Combine(menu, "W-Launcher.lnk"), exe);
                 changed |= Fix(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "w-Launcher.lnk"),
                                Path.Combine(menu, "W-Launcher.lnk"), exe);
-                if (changed) SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); // SHCNE_ASSOCCHANGED: обновить иконки
+                if (changed) SHChangeNotify(0x00002000, 0x1000, IntPtr.Zero, IntPtr.Zero); // SHCNE_UPDATEDIR-free: только мягкое обновление
             }
             catch { }
         }
@@ -76,11 +76,24 @@ namespace WLauncher.App
         private static bool Fix(string oldPath, string newPath, string exe)
         {
             if (!File.Exists(oldPath)) return false;
+            // Ярлык с правильным именем не трогаем: перезапись сбрасывает положение значков на рабочем столе.
+            if (string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase) && File.Exists(newPath))
+            {
+                try
+                {
+                    var existing = (IShellLinkW)new ShellLink();
+                    ((IPersistFile)existing).Load(newPath, 0);
+                    var sb = new StringBuilder(520);
+                    existing.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+                    if (string.Equals(sb.ToString(), exe, StringComparison.OrdinalIgnoreCase)) return false;
+                }
+                catch { }
+            }
             try
             {
                 string dir = Path.GetDirectoryName(newPath);
                 Directory.CreateDirectory(dir);
-                if (!string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(oldPath) != Path.GetFileName(newPath))
+                if (!string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
                     File.Delete(oldPath);
                 var link = (IShellLinkW)new ShellLink();
                 link.SetPath(exe);

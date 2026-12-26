@@ -1129,8 +1129,30 @@ namespace WLauncher.App
             throw new OperationCanceledException(ct);
         }
 
+        private DispatcherTimer _pollTimer;
+
+        private void PollProgress()
+        {
+            if (!_installing) return;
+            string stage, cur; long d, t; int df, tf, pct;
+            _game.Stats.Snapshot(out stage, out cur, out d, out t, out df, out tf, out pct);
+            if (t > 0 || tf > 0)
+            {
+                _progress.IsIndeterminate = false;
+                _progress.Value = pct;
+                _percentLabel.Text = pct + "%";
+                _percentLabel.Visibility = Visibility.Visible;
+            }
+        }
+
         private void BeginBusy(Instance inst, string status)
         {
+            if (_pollTimer == null)
+            {
+                _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                _pollTimer.Tick += (s, e) => PollProgress();
+            }
+            _pollTimer.Start();
             _busyId = inst.Id;
             _installing = true;
             _stopping = false;
@@ -1144,6 +1166,7 @@ namespace WLauncher.App
 
         private void EndBusy()
         {
+            if (_pollTimer != null) _pollTimer.Stop();
             _stopping = false;
             _installing = false;
             _busyId = null;

@@ -62,6 +62,34 @@ namespace WLauncher.Core.Update
         /// <summary>Спрашивает GitHub о последнем релизе. Вернёт null, если новой версии нет.</summary>
         public static async Task<UpdateInfo> CheckAsync(Version current)
         {
+            try { return await CheckApiAsync(current); }
+            catch (Exception ex)
+            {
+                // API GitHub без входа ограничено по числу запросов; запасной путь — обычная ссылка на последний релиз.
+                Log.Write("Проверка обновления через API не удалась (" + ex.Message + "), пробую запасной путь.");
+                return await CheckRedirectAsync(current);
+            }
+        }
+
+        private static async Task<UpdateInfo> CheckRedirectAsync(Version current)
+        {
+            PrepareNetwork();
+            var req = (HttpWebRequest)WebRequest.Create("https://github.com/" + Repo + "/releases/latest");
+            req.AllowAutoRedirect = false;
+            req.UserAgent = "w-Launcher";
+            req.Method = "GET";
+            using (var resp = (HttpWebResponse)await req.GetResponseAsync())
+            {
+                string loc = resp.Headers[HttpResponseHeader.Location];
+                if (string.IsNullOrEmpty(loc)) throw new InvalidOperationException("GitHub не вернул адрес последнего релиза.");
+                string tag = loc.Substring(loc.LastIndexOf('/') + 1);
+                if (!IsNewer(tag, current)) return null;
+                return new UpdateInfo { Tag = tag, Url = "https://github.com/" + Repo + "/releases/download/" + tag + "/" + AssetName };
+            }
+        }
+
+        private static async Task<UpdateInfo> CheckApiAsync(Version current)
+        {
             PrepareNetwork();
             string json;
             using (WebClient wc = NewClient())

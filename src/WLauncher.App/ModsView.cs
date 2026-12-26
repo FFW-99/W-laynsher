@@ -73,6 +73,7 @@ namespace WLauncher.App
             {
                 _msg.Text = "Моды берутся из Modrinth под Minecraft " + inst.Version + " и " + inst.Loader + ". Обязательные зависимости ставятся сами.";
                 SetEnabled(true);
+                if (!_busy) { var ignored = SearchAsync(); }
             }
             foreach (ModEntry m in inst.Mods)
                 _installed.Items.Add(new ListBoxItem { Content = m.Title + "   (" + m.File + ")", Tag = m, Foreground = Theme.Text });
@@ -92,7 +93,7 @@ namespace WLauncher.App
             if (inst == null || _busy) return;
             _busy = true;
             SetEnabled(true);
-            _msg.Text = "Ищу…";
+            _msg.Text = "Загружаю список модов с Modrinth…";
             try
             {
                 List<ModHit> hits = await ModrinthClient.SearchAsync(_query.Text, inst);
@@ -108,7 +109,7 @@ namespace WLauncher.App
                     p.Children.Add(Theme.Label("Скачиваний: " + h.Downloads.ToString("N0"), 11, Theme.TextDim));
                     _results.Items.Add(new ListBoxItem { Content = p, Tag = h, Padding = new Thickness(6, 4, 6, 4) });
                 }
-                _msg.Text = hits.Count == 0 ? "Ничего не нашлось для этой версии и загрузчика." : "Найдено: " + hits.Count + ". Выберите мод и нажмите «Установить».";
+                _msg.Text = hits.Count == 0 ? "Не найдено модов для Minecraft " + inst.Version + " и " + inst.Loader + "." : "Найдено: " + hits.Count + ". Выберите мод и нажмите «Установить».";
             }
             catch (Exception ex)
             {

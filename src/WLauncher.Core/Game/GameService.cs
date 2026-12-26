@@ -159,7 +159,7 @@ namespace WLauncher.Core.Game
                     var launcher = new MinecraftLauncher(InstancePath(inst));
                     Hook(launcher, progress);
                     Touch();
-                    // Если 90 секунд нет ни байта, считаем загрузку зависшей и пробуем заново (уже скачанное не качается повторно).
+                    // Если 30 секунд нет ни байта, считаем загрузку зависшей и пробуем заново (уже скачанное не качается повторно).
                     using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         Task watchdog = Task.Run(async () =>
@@ -170,7 +170,7 @@ namespace WLauncher.Core.Game
                                 {
                                     await Task.Delay(5000, stall.Token);
                                     double idle = (Stopwatch.GetTimestamp() - System.Threading.Interlocked.Read(ref _lastProgress)) / (double)Stopwatch.Frequency;
-                                    if (idle > 90) { stall.Cancel(); return; }
+                                    if (idle > 30) { stall.Cancel(); return; }
                                 }
                             }
                             catch (OperationCanceledException) { }

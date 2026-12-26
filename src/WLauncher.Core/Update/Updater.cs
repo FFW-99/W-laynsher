@@ -48,7 +48,7 @@ namespace WLauncher.Core.Update
 
         private static void PrepareNetwork()
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
         }
 
         private static WebClient NewClient()
@@ -120,15 +120,69 @@ namespace WLauncher.Core.Update
             return null;
         }
 
-        /// <summary>Скачивает архив и распаковывает поверх программы. Запущенные файлы переименовываются в .old.</summary>
-        public static async Task ApplyAsync(UpdateInfo info, string installDir, Action<long, long> progress = null)
+        /// <summary>
+        /// Скачивает архив и распаковывает поверх программы. Если данные перестают идти больше 15 секунд,
+        /// соединение открывается заново и загрузка продолжается с того же места. Запущенные файлы переименовываются в .old.
+        /// </summary>
+        public static async Task ApplyAsync(UpdateInfo info, string installDir, Action<long, long> progress = null, Action<string> status = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken))
         {
             PrepareNetwork();
             string zip = Path.Combine(Path.GetTempPath(), "w-launcher-update.zip");
-            using (WebClient wc = NewClient())
+            try { if (File.Exists(zip)) File.Delete(zip); } catch { }
+            long have = 0, total = 0;
+            int attempt = 0;
+            while (true)
             {
-                if (progress != null) wc.DownloadProgressChanged += (s, e) => progress(e.BytesReceived, e.TotalBytesToReceive);
-                await wc.DownloadFileTaskAsync(new Uri(info.Url), zip);
+                ct.ThrowIfCancellationRequested();
+                attempt++;
+                try
+                {
+                    using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(30) })
+                    {
+                        http.DefaultRequestHeaders.UserAgent.ParseAdd("w-Launcher");
+                        var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, info.Url);
+                        if (have > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
+                        using (var linked = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            linked.CancelAfter(TimeSpan.FromSeconds(30)); // на получение заголовков
+                            using (var resp = await http.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, linked.Token))
+                            {
+                                resp.EnsureSuccessStatusCode();
+                                bool partial = resp.StatusCode == HttpStatusCode.PartialContent;
+                                if (!partial) have = 0;
+                                long len = resp.Content.Headers.ContentLength ?? 0;
+                                total = len > 0 ? len + have : total;
+                                using (var src = await resp.Content.ReadAsStreamAsync())
+                                using (var dst = new FileStream(zip, have > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write))
+                                {
+                                    var buf = new byte[81920];
+                                    while (true)
+                                    {
+                                        using (var rd = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct))
+                                        {
+                                            rd.CancelAfter(TimeSpan.FromSeconds(15)); // нет данных 15 секунд — зависание
+                                            int n = await src.ReadAsync(buf, 0, buf.Length, rd.Token);
+                                            if (n <= 0) break;
+                                            await dst.WriteAsync(buf, 0, n, rd.Token);
+                                            have += n;
+                                            if (progress != null) progress(have, total);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (total > 0 && have < total) throw new IOException("Загрузка оборвалась на " + have + " из " + total + " байт.");
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+                    Log.Write("Загрузка обновления, попытка " + attempt + " (скачано " + have + "): " + ex.Message);
+                    if (attempt >= 8) throw new IOException("Не удаётся скачать обновление. Проверьте интернет и повторите. (" + ex.Message + ")");
+                    if (status != null) status("Нет данных, подключаюсь заново (попытка " + (attempt + 1) + ")…");
+                    await Task.Delay(1500, ct);
+                }
             }
             await Task.Run(() => Extract(zip, installDir));
             try { File.Delete(zip); } catch { }

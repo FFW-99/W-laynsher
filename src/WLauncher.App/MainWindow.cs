@@ -1490,12 +1490,17 @@ namespace WLauncher.App
             try
             {
                 Log.Write("Обновление до " + _update.Tag);
-                await Updater.ApplyAsync(_update, BaseDir, (d, t) => Dispatcher.BeginInvoke(new Action(() => win.SetProgress(d, t))));
+                await Updater.ApplyAsync(_update, BaseDir, (d, t) => Dispatcher.BeginInvoke(new Action(() => win.SetProgress(d, t))), m => Dispatcher.BeginInvoke(new Action(() => win.SetText(m, true))), win.Token);
                 _readyTag = _update.Tag;
                 _update = null;
                 win.SetText("Устанавливаю и перезапускаю…", true);
                 _updateStatus.Text = "Обновлено до " + _readyTag + ".";
                 restart = true;
+            }
+            catch (OperationCanceledException)
+            {
+                _updateStatus.Text = "Обновление отменено.";
+                win.CloseNow();
             }
             catch (Exception ex)
             {

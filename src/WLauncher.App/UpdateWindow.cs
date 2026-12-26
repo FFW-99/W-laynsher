@@ -15,13 +15,13 @@ namespace WLauncher.App
         {
             Title = "W-Launcher: обновление";
             Width = 460;
-            Height = 190;
+            Height = 230;
             ResizeMode = ResizeMode.NoResize;
             Background = Theme.Background;
             WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
             if (owner != null && owner.IsVisible) Owner = owner;
             Topmost = true;
-            Closing += (s, e) => { if (!_allowClose) e.Cancel = true; };
+            Closing += (s, e) => { if (!_allowClose) _cts.Cancel(); };
 
             var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
             _title.Text = "Обновление до " + tag;
@@ -29,13 +29,21 @@ namespace WLauncher.App
             _text.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(_text);
             panel.Children.Add(_bar);
+            var cancel = Theme.Button("Отмена", Theme.Gray, Theme.GrayHover, 12, false);
+            cancel.HorizontalAlignment = HorizontalAlignment.Left;
+            cancel.Margin = new Thickness(0, 6, 0, 0);
+            cancel.Click += (s, e) => { _cts.Cancel(); CloseNow(); };
+            panel.Children.Add(cancel);
             Content = panel;
         }
 
         private bool _allowClose;
+        private readonly System.Threading.CancellationTokenSource _cts = new System.Threading.CancellationTokenSource();
+        public System.Threading.CancellationToken Token { get { return _cts.Token; } }
 
         public void SetProgress(long done, long total)
         {
+            if (_allowClose) return;
             if (total > 0)
             {
                 _bar.IsIndeterminate = false;

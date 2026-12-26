@@ -77,7 +77,7 @@ namespace WLauncher.App
         private Task _pending;
         private readonly Button _versionsButton = Theme.Button("Установленные версии", Theme.Gray, Theme.GrayHover, 13, false);
         private readonly Button _modsButton = Theme.Button("Моды (Modrinth)", Theme.Gray, Theme.GrayHover, 12, false);
-        private readonly CheckBox _autostart = new CheckBox { Content = "Запускать вместе с Windows (в фоне, в трее)", Foreground = Theme.Text, FontSize = 14 };
+        private readonly CheckBox _autostart = new CheckBox { Content = "Автозапуск", Foreground = Theme.Text, FontSize = 14 };
         private enum View { Play, Settings, Versions, Mods }
         private View _view = View.Play;
         private readonly bool _background;
@@ -303,9 +303,18 @@ namespace WLauncher.App
                 Instance cur = Selected;
                 if (cur == null) return;
                 var picker = new IconPickerWindow(this);
-                if (picker.ShowDialog() == true && picker.Selected >= -1)
+                if (picker.ShowDialog() == true && picker.Selected >= -3)
                 {
-                    cur.IconIndex = picker.Selected;
+                    if (picker.Selected == -3)
+                    {
+                        try { cur.CustomIcon = IconStore.Save(cur.Id, picker.CustomPath); cur.IconIndex = -1; }
+                        catch (Exception ex) { _status.Text = "Не удалось загрузить иконку: " + ex.Message; return; }
+                    }
+                    else
+                    {
+                        cur.CustomIcon = null;
+                        cur.IconIndex = picker.Selected;
+                    }
                     SaveData();
                     _loading = true;
                     RebuildList();
@@ -728,6 +737,7 @@ namespace WLauncher.App
                 _loading = false;
                 ShowSelected();
                 ShowTab(false);
+                _status.Text = ni.Installed ? "Сборка создана. Нажмите «ИГРАТЬ» справа внизу." : "Сборка создана. Нажмите «УСТАНОВИТЬ» справа внизу, чтобы скачать игру.";
             }
         }
 

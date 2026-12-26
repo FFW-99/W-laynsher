@@ -19,7 +19,8 @@ namespace WLauncher.App
         private readonly ListBox _versions = Theme.List();
         private readonly TextBlock _message = Theme.Label("Загружаю список версий…", 13, Theme.TextDim);
         private readonly Button _create = Theme.Button("Создать", Theme.Green, Theme.GreenHover);
-        private readonly Button _iconButton = new Button { Width = 52, Height = 52, Margin = new Thickness(0, 0, 10, 0), Background = Theme.Panel, BorderBrush = Theme.Border, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Выбрать иконку сборки" };
+        private readonly Button _iconButton = GlowButton.Create(null);
+        private string _customIconSource;
         private readonly Dictionary<string, Button> _loaderButtons = new Dictionary<string, Button>();
         private List<VersionEntry> _all = new List<VersionEntry>();
         private LoaderService.Support _support;
@@ -35,18 +36,25 @@ namespace WLauncher.App
             Owner = owner;
             Title = "Новая сборка";
             Width = 500;
-            Height = 720;
+            Height = Math.Min(720, SystemParameters.WorkArea.Height - 30);
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Theme.Background;
 
-            var root = new StackPanel { Margin = new Thickness(18) };
+            _iconButton.Width = 56;
+            _iconButton.Height = 56;
+            _iconButton.Margin = new Thickness(0, 0, 10, 0);
+            _iconButton.ToolTip = "Выбрать иконку сборки";
+            var root = new StackPanel();
             root.Children.Add(Theme.Label("Название и иконка", 13, Theme.TextDim));
             var nameRow = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
             _iconButton.Click += (s, e) =>
             {
                 var picker = new IconPickerWindow(this);
-                if (picker.ShowDialog() == true && picker.Selected >= -1) { _iconIndex = picker.Selected; RefreshIcon(); }
+                if (picker.ShowDialog() != true) return;
+                if (picker.Selected == -3) { _customIconSource = picker.CustomPath; _iconIndex = -1; }
+                else if (picker.Selected >= -1) { _customIconSource = null; _iconIndex = picker.Selected; }
+                RefreshIcon();
             };
             DockPanel.SetDock(_iconButton, Dock.Left);
             nameRow.Children.Add(_iconButton);
@@ -67,7 +75,8 @@ namespace WLauncher.App
                 label.TextAlignment = TextAlignment.Center;
                 label.Margin = new Thickness(0, 4, 0, 0);
                 content.Children.Add(label);
-                var b = new Button { Content = content, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(6), Background = Theme.Panel, BorderBrush = Theme.Border, BorderThickness = new Thickness(2), Cursor = System.Windows.Input.Cursors.Hand };
+                var b = GlowButton.Create(content);
+                b.Margin = new Thickness(0, 0, 8, 0);
                 b.Click += (s, e) => { _loader = loader; RefreshLoaders(); };
                 _loaderButtons[loader] = b;
                 loaderRow.Children.Add(b);
@@ -86,7 +95,7 @@ namespace WLauncher.App
             _snapshots.Unchecked += (s, e) => Fill();
             root.Children.Add(_snapshots);
 
-            _versions.Height = 280;
+            _versions.Height = Math.Max(120, Height - 470);
             _versions.SelectionChanged += (s, e) =>
             {
                 var v = _versions.SelectedItem as ListBoxItem;
@@ -106,7 +115,7 @@ namespace WLauncher.App
             buttons.Children.Add(cancel);
             buttons.Children.Add(_create);
             root.Children.Add(buttons);
-            Content = root;
+            Content = new ScrollViewer { Content = new Border { Padding = new Thickness(18), Child = root }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
             RefreshIcon();
             RefreshLoaders();
@@ -115,6 +124,21 @@ namespace WLauncher.App
 
         private void RefreshIcon()
         {
+            if (_customIconSource != null)
+            {
+                try
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.UriSource = new Uri(_customIconSource);
+                    bmp.DecodePixelWidth = 96;
+                    bmp.EndInit();
+                    _iconButton.Content = new Image { Source = bmp, Width = 40, Height = 40 };
+                    return;
+                }
+                catch { _customIconSource = null; }
+            }
             _iconButton.Content = _iconIndex >= 0 ? LoaderIcon.Block(_iconIndex, 40) : LoaderIcon.Create(_loader, 40);
         }
 
@@ -138,7 +162,7 @@ namespace WLauncher.App
                 ToolTipService.SetShowOnDisabled(kv.Value, true);
                 kv.Value.BorderBrush = kv.Key == _loader ? Theme.Brush(Theme.Green) : Theme.Border;
             }
-            if (_iconIndex < 0) RefreshIcon();
+            if (_iconIndex < 0 && _customIconSource == null) RefreshIcon();
         }
 
         private async Task LoadAsync()
@@ -223,6 +247,10 @@ namespace WLauncher.App
                 Loader = _loader,
                 IconIndex = _iconIndex
             };
+            if (_customIconSource != null)
+            {
+                try { Result.CustomIcon = IconStore.Save(Result.Id, _customIconSource); } catch { }
+            }
             DialogResult = true;
         }
     }

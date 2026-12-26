@@ -36,6 +36,21 @@ namespace WLauncher.App
         /// <summary>Значок сборки: выбранный блок или значок загрузчика.</summary>
         public static FrameworkElement ForInstance(WLauncher.Core.Data.Instance inst, double size)
         {
+            if (!string.IsNullOrEmpty(inst.CustomIcon) && System.IO.File.Exists(inst.CustomIcon))
+            {
+                try
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.UriSource = new System.Uri(inst.CustomIcon);
+                    bmp.EndInit();
+                    var img = new Image { Source = bmp, Width = size, Height = size, Stretch = Stretch.Uniform };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    return img;
+                }
+                catch { }
+            }
             if (inst.IconIndex >= 0 && inst.IconIndex < BlockCount) return Block(inst.IconIndex, size);
             return Create(inst.Loader, size);
         }

@@ -75,6 +75,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::wix build: $($out -replace '\r?\n',' | ')"; exit 1 }
           Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue
 
+      - name: Test install and startup (diagnostics)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # Ставим MSI как пользователь и пробуем запустить лаунчер; итог выводим аннотациями.
+          $msi = (Resolve-Path dist/w-Launcher-Setup.msi).Path
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$PWD\msi.log`"" -Wait -PassThru
+          $dir = Join-Path $env:LOCALAPPDATA "w-Launcher"
+          $files = (Get-ChildItem $dir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ", "
+          $desk = Test-Path (Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "W-Launcher.lnk")
+          $menu = Test-Path (Join-Path ([Environment]::GetFolderPath("Programs")) "W-Launcher\W-Launcher.lnk")
+          Write-Host "::notice::MSI exit=$($p.ExitCode); desktopLnk=$desk; menuLnk=$menu; files=[$files]"
+          if ($p.ExitCode -ne 0 -and (Test-Path msi.log)) {
+            $bad = Select-String -Path msi.log -Pattern "Return value 3|Error \d+|error" | Select-Object -First 8 | ForEach-Object { $_.Line.Trim() }
+            Write-Host "::error::MSI log: $($bad -join ' | ')"
+          }
+          $exe = Join-Path $dir "w-launcher.exe"
+          if (Test-Path $exe) {
+            $app = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 15
+            $alive = -not $app.HasExited
+            Write-Host "::notice::launcher alive after 15s: $alive"
+            if (-not $alive) {
+              $log = Join-Path $env:TEMP "w-launcher-error.log"
+              if (Test-Path $log) { Write-Host "::error::startup crash: $((Get-Content $log -Raw) -replace '\r?\n',' | ')" }
+              else { Write-Host "::error::launcher exited with code $($app.ExitCode), no log" }
+            } else { Stop-Process $app -Force }
+          } else { Write-Host "::error::w-launcher.exe not found after install" }
+
       - name: Keep build files (manual runs)
         uses: actions/upload-artifact@v4
         with:

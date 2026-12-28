@@ -193,6 +193,7 @@ namespace WLauncher.Core.Game
                     string id = await ResolveVersionAsync(inst, progress, ct);
                     var launcher = NewInstallLauncher(InstancePath(inst));
                     Hook(launcher, progress);
+                    progress("Проверяю уже скачанные файлы…", -1);
                     Touch();
                     // Если 30 секунд нет ни байта, считаем загрузку зависшей и пробуем заново (уже скачанное не качается повторно).
                     using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -294,18 +295,21 @@ namespace WLauncher.Core.Game
                 Session = MSession.CreateOfflineSession(NickFormat.Strip(settings.Nickname)),
                 MaximumRamMb = settings.MaxRamMb
             };
-            bool online = await IsOnlineAsync();
-            if (!inst.Installed || online)
+            if (!inst.Installed) return await launcher.InstallAndBuildProcessAsync(id, option);
+
+            // Игра уже установлена: проверять хеши тысяч файлов при каждом запуске долго, поэтому собираем запуск сразу.
+            try
             {
-                try { return await launcher.InstallAndBuildProcessAsync(id, option); }
-                catch (Exception ex)
-                {
-                    Log.Write("Запуск с проверкой файлов не удался (" + ex.Message + "), пробую из локальных файлов.");
-                    if (!inst.Installed) throw;
-                }
+                Process p = await launcher.BuildProcessAsync(id, option);
+                Log.Write("Запуск без проверки файлов: " + id);
+                return p;
             }
-            Log.Write("Запуск без интернета/проверки: " + id);
-            return await launcher.BuildProcessAsync(id, option);
+            catch (Exception ex)
+            {
+                Log.Write("Быстрый запуск не удался (" + ex.Message + "), проверяю файлы.");
+                if (!await IsOnlineAsync()) throw;
+                return await launcher.InstallAndBuildProcessAsync(id, option);
+            }
         }
     }
 }

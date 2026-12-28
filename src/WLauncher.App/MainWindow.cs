@@ -1334,8 +1334,28 @@ namespace WLauncher.App
                 Process proc = await Task.Run(() => _game.PrepareAsync(inst, _store.Data.Settings, rep, CancellationToken.None));
                 DateTime started = DateTime.UtcNow;
                 proc.EnableRaisingEvents = true;
+                try
+                {
+                    // Вывод игры пишем в журнал: так видно, почему она закрылась сразу (например, не та версия Java).
+                    proc.StartInfo.UseShellExecute = false;
+                    proc.StartInfo.RedirectStandardOutput = true;
+                    proc.StartInfo.RedirectStandardError = true;
+                    int lines = 0;
+                    DataReceivedEventHandler h = (so, ev) =>
+                    {
+                        if (ev.Data != null && lines++ < 300) Log.Write("[игра] " + ev.Data);
+                    };
+                    proc.OutputDataReceived += h;
+                    proc.ErrorDataReceived += h;
+                }
+                catch { }
                 proc.Exited += (s, e) => Dispatcher.BeginInvoke(new Action(() => OnGameExited(inst, started, proc)));
                 proc.Start();
+                try
+                {
+                    if (proc.StartInfo.RedirectStandardOutput) { proc.BeginOutputReadLine(); proc.BeginErrorReadLine(); }
+                }
+                catch { }
                 launched = true;
                 _running[inst.Id] = proc;
                 inst.Launches++;

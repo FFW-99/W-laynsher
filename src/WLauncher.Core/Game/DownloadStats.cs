@@ -33,7 +33,7 @@ namespace WLauncher.Core.Game
             lock (_lock)
             {
                 Current = name; DoneFiles = done; TotalFiles = total;
-                if (TotalBytes <= 0 && total > 0) Percent = (int)(done * 100L / total);
+                if (TotalBytes <= 0 && total > 0) Percent = Math.Max(Percent, (int)(done * 100L / total));
             }
         }
 
@@ -44,7 +44,7 @@ namespace WLauncher.Core.Game
             lock (_lock)
             {
                 DoneBytes = done; TotalBytes = total;
-                if (total > 0) Percent = (int)Math.Min(100, done * 100L / total);
+                if (total > 0) Percent = Math.Max(Percent, (int)Math.Min(100, done * 100L / total)); // прогресс не откатывается назад при повторах
                 long now = _clock.ElapsedMilliseconds;
                 if (now - _lastSample < 250) return; // события приходят очень часто, запоминаем не чаще 4 раз в секунду
                 _lastSample = now;

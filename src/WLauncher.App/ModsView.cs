@@ -53,8 +53,80 @@ namespace WLauncher.App
             _remove.HorizontalAlignment = HorizontalAlignment.Left;
             _remove.Click += (s, e) => Remove();
             Children.Add(_remove);
+            var links = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            var openMods = Theme.Button("Открыть папку модов", Theme.Gray, Theme.GrayHover, 12, false);
+            var site = Theme.Button("Сайт Modrinth (modrinth.com)", Theme.Gray, Theme.GrayHover, 12, false);
+            site.Margin = new Thickness(8, 0, 0, 0);
+            openMods.Click += (s, e) =>
+            {
+                Instance i = _current();
+                if (i == null) return;
+                try { ShellUtil.OpenFolder(ModsDir(i)); }
+                catch (Exception ex) { _msg.Text = "Не удалось открыть папку: " + ex.Message; }
+            };
+            site.Click += (s, e) =>
+            {
+                try { ShellUtil.OpenUrl("https://modrinth.com/mods"); }
+                catch (Exception ex) { _msg.Text = "Не удалось открыть сайт: " + ex.Message; }
+            };
+            links.Children.Add(openMods);
+            links.Children.Add(site);
+            Children.Add(links);
+            Children.Add(Theme.Label("Свои моды: положите .jar в папку модов или перетащите файл в это окно.", 12, Theme.TextDim));
             _msg.Margin = new Thickness(0, 8, 0, 0);
             Children.Add(_msg);
+            AllowDrop = true;
+            Drop += (s, e) => OnDrop(e);
+            DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        }
+
+        private static string ModsDir(Instance i)
+        {
+            return System.IO.Path.Combine(Paths.InstanceDir(i.Id), "mods");
+        }
+
+        private void OnDrop(DragEventArgs e)
+        {
+            Instance inst = _current();
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (inst == null || files == null) return;
+            int n = 0;
+            try
+            {
+                System.IO.Directory.CreateDirectory(ModsDir(inst));
+                foreach (string f in files)
+                {
+                    if (!f.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+                    System.IO.File.Copy(f, System.IO.Path.Combine(ModsDir(inst), System.IO.Path.GetFileName(f)), true);
+                    n++;
+                }
+                _msg.Text = n > 0 ? "Добавлено своих модов: " + n + "." : "Нужны файлы .jar.";
+            }
+            catch (Exception ex) { _msg.Text = "Не удалось добавить мод: " + ex.Message; }
+            e.Handled = true;
+            Refresh2();
+        }
+
+        private void FillInstalled(Instance inst)
+        {
+            _installed.Items.Clear();
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ModEntry m in inst.Mods)
+            {
+                known.Add(m.File);
+                _installed.Items.Add(new ListBoxItem { Content = m.Title + "   (" + m.File + ")", Tag = m, Foreground = Theme.Text });
+            }
+            try
+            {
+                if (System.IO.Directory.Exists(ModsDir(inst)))
+                    foreach (string f in System.IO.Directory.GetFiles(ModsDir(inst), "*.jar"))
+                    {
+                        string name = System.IO.Path.GetFileName(f);
+                        if (known.Contains(name)) continue;
+                        _installed.Items.Add(new ListBoxItem { Content = name + "   (свой мод)", Tag = f, Foreground = Theme.Text });
+                    }
+            }
+            catch { }
         }
 
         public void Refresh()
@@ -75,8 +147,7 @@ namespace WLauncher.App
                 SetEnabled(true);
                 if (!_busy) { var ignored = SearchAsync(); }
             }
-            foreach (ModEntry m in inst.Mods)
-                _installed.Items.Add(new ListBoxItem { Content = m.Title + "   (" + m.File + ")", Tag = m, Foreground = Theme.Text });
+            FillInstalled(inst);
         }
 
         private void SetEnabled(bool on)
@@ -152,10 +223,7 @@ namespace WLauncher.App
         private void Refresh2()
         {
             Instance inst = _current();
-            _installed.Items.Clear();
-            if (inst != null)
-                foreach (ModEntry m in inst.Mods)
-                    _installed.Items.Add(new ListBoxItem { Content = m.Title + "   (" + m.File + ")", Tag = m, Foreground = Theme.Text });
+            if (inst != null) FillInstalled(inst);
             SetEnabled(inst != null && inst.Loader != "Vanilla" && !string.IsNullOrEmpty(inst.Loader));
         }
 
@@ -164,6 +232,14 @@ namespace WLauncher.App
             Instance inst = _current();
             var sel = _installed.SelectedItem as ListBoxItem;
             if (inst == null || sel == null) { _msg.Text = "Выберите мод в списке установленных."; return; }
+            var own = sel.Tag as string;
+            if (own != null)
+            {
+                try { System.IO.File.Delete(own); _msg.Text = "Удалён файл: " + System.IO.Path.GetFileName(own); }
+                catch (Exception ex) { _msg.Text = "Не удалось удалить: " + ex.Message; }
+                Refresh2();
+                return;
+            }
             var m = (ModEntry)sel.Tag;
             ModrinthClient.Remove(inst, m);
             _save();

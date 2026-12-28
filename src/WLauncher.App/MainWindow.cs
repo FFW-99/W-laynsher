@@ -48,12 +48,13 @@ namespace WLauncher.App
         private readonly Button _gear = Theme.Button("\u2699", Theme.Gray, Theme.GrayHover, 24, false);
         private readonly ContentControl _instIcon = new ContentControl { Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _percentLabel = Theme.Label("", 20, Theme.Text, true);
-        private readonly Button _skinInst = Theme.Button("Скин для этой сборки…", Theme.Gray, Theme.GrayHover, 12, false);
-        private readonly Button _skinInstReset = Theme.Button("Сбросить скин сборки", Theme.Gray, Theme.GrayHover, 12, false);
         private readonly Image _skinPreview = new Image { Width = 128, Height = 128, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6) };
         private readonly TextBlock _skinInfo = Theme.Label("", 12, Theme.TextDim);
         private readonly StackPanel _playPanel = new StackPanel { Margin = new Thickness(28) };
-        private readonly StackPanel _settingsPanel = new StackPanel { Margin = new Thickness(28), Visibility = Visibility.Collapsed };
+        private readonly StackPanel _settingsPanel = new StackPanel { Margin = new Thickness(28) };
+        private readonly ScrollViewer _playScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        private readonly ScrollViewer _settingsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
+        private readonly ScrollViewer _modsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
         private readonly TextBlock _instName = Theme.Label("", 30, Theme.Text, true);
         private readonly TextBlock _instInfo = Theme.Label("", 14, Theme.TextDim);
         private readonly TextBlock _stats = Theme.Label("", 15);
@@ -119,6 +120,22 @@ namespace WLauncher.App
             Background = Theme.Background;
             try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/icon.png", UriKind.Absolute)); } catch { }
             Closing += OnClosing;
+            AllowDrop = true;
+            PreviewDragOver += (s, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            PreviewDrop += (s, e) =>
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files == null || files.Length == 0) return;
+                if (_view == View.Mods) return; // перетаскивание модов обрабатывает экран модов
+                string f = files[0];
+                if (f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) { ShowView(View.Settings); ApplySkin(f); }
+                else _status.Text = "Для скина нужен PNG-файл.";
+                e.Handled = true;
+            };
 
             _store.Load();
             SeedVersions();
@@ -245,12 +262,15 @@ namespace WLauncher.App
             BuildPlayPanel();
             BuildSettingsPanel();
             var body = new Grid();
-            body.Children.Add(_playPanel);
-            body.Children.Add(_settingsPanel);
+            _playScroll.Content = _playPanel;
+            _settingsScroll.Content = _settingsPanel;
+            body.Children.Add(_playScroll);
+            body.Children.Add(_settingsScroll);
             BuildVersionsPanel();
             body.Children.Add(_versionsPanel);
-            _modsView = new ModsView(() => Selected, SaveData) { Visibility = Visibility.Collapsed };
-            body.Children.Add(_modsView);
+            _modsView = new ModsView(() => Selected, SaveData);
+            _modsScroll.Content = _modsView;
+            body.Children.Add(_modsScroll);
             Grid.SetRow(body, 1);
             content.Children.Add(body);
             Grid.SetRow(content, 1);
@@ -334,13 +354,6 @@ namespace WLauncher.App
             _playPanel.Children.Add(title);
             _playPanel.Children.Add(_instInfo);
             _playPanel.Children.Add(_stats);
-            _skinInst.Click += (s, e) => PickSkin(true);
-            _skinInstReset.Click += (s, e) => { Instance i = Selected; if (i != null) { i.SkinFile = null; SaveData(); ShowSelected(); } };
-            var skinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
-            _skinInst.Margin = new Thickness(0, 0, 8, 0);
-            skinRow.Children.Add(_skinInst);
-            skinRow.Children.Add(_skinInstReset);
-            _playPanel.Children.Add(skinRow);
             _modsButton.HorizontalAlignment = HorizontalAlignment.Left;
             _modsButton.Margin = new Thickness(0, 0, 0, 14);
             _modsButton.Click += (s, e) => ShowView(View.Mods);
@@ -361,6 +374,17 @@ namespace WLauncher.App
                 catch (Exception ex) { _status.Text = "Не удалось создать ярлык: " + ex.Message; }
             };
             _playPanel.Children.Add(instLink);
+            var folderBtn = Theme.Button("Открыть папку сборки (миры, моды, настройки)", Theme.Gray, Theme.GrayHover, 12, false);
+            folderBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            folderBtn.Margin = new Thickness(0, 0, 0, 14);
+            folderBtn.Click += (s, e) =>
+            {
+                Instance i = Selected;
+                if (i == null) return;
+                try { ShellUtil.OpenFolder(Paths.InstanceDir(i.Id)); }
+                catch (Exception ex) { _status.Text = "Не удалось открыть папку: " + ex.Message; }
+            };
+            _playPanel.Children.Add(folderBtn);
             _playPanel.Children.Add(_deleteButton);
             _playPanel.Children.Add(_empty);
         }
@@ -425,6 +449,16 @@ namespace WLauncher.App
             _settingsPanel.Children.Add(linkRow);
             _settingsPanel.Children.Add(Theme.Label("Чтобы закрепить на панели задач: найдите W-Launcher в «Пуске», правая кнопка → «Закрепить на панели задач».", 12, Theme.TextDim));
 
+            var openRoot = Theme.Button("Открыть папку с файлами Minecraft", Theme.Gray, Theme.GrayHover, 12, false);
+            openRoot.HorizontalAlignment = HorizontalAlignment.Left;
+            openRoot.Margin = new Thickness(0, 14, 0, 0);
+            openRoot.Click += (s, e) =>
+            {
+                try { ShellUtil.OpenFolder(Paths.Root); }
+                catch (Exception ex) { _status.Text = "Не удалось открыть папку: " + ex.Message; }
+            };
+            _settingsPanel.Children.Add(openRoot);
+
             var diskTitle = Theme.Label("Место на диске", 14, Theme.TextDim);
             diskTitle.Margin = new Thickness(0, 24, 0, 4);
             _settingsPanel.Children.Add(diskTitle);
@@ -462,12 +496,12 @@ namespace WLauncher.App
             };
             _settingsPanel.Children.Add(rustBtn);
 
-            var skinTitle = Theme.Label("Скин (во всех сборках)", 14, Theme.TextDim);
+            var skinTitle = Theme.Label("Скин (во всех сборках). Можно просто перетащить PNG-файл в это окно.", 14, Theme.TextDim);
             skinTitle.Margin = new Thickness(0, 24, 0, 4);
             _settingsPanel.Children.Add(skinTitle);
             var skinButtons = new StackPanel { Orientation = Orientation.Horizontal };
             var pick = Theme.Button("Выбрать PNG…", Theme.Gray, Theme.GrayHover, 12, false);
-            pick.Click += (s, e) => PickSkin(false);
+            pick.Click += (s, e) => PickSkin();
             var clear = Theme.Button("Убрать скин", Theme.Gray, Theme.GrayHover, 12, false);
             clear.Margin = new Thickness(8, 0, 0, 0);
             clear.Click += (s, e) => { _store.Data.Settings.SkinFile = null; SaveData(); ShowSkin(); };
@@ -546,10 +580,10 @@ namespace WLauncher.App
         private void ShowView(View v)
         {
             _view = v;
-            _playPanel.Visibility = v == View.Play ? Visibility.Visible : Visibility.Collapsed;
-            _settingsPanel.Visibility = v == View.Settings ? Visibility.Visible : Visibility.Collapsed;
+            _playScroll.Visibility = v == View.Play ? Visibility.Visible : Visibility.Collapsed;
+            _settingsScroll.Visibility = v == View.Settings ? Visibility.Visible : Visibility.Collapsed;
+            _modsScroll.Visibility = v == View.Mods ? Visibility.Visible : Visibility.Collapsed;
             _versionsPanel.Visibility = v == View.Versions ? Visibility.Visible : Visibility.Collapsed;
-            _modsView.Visibility = v == View.Mods ? Visibility.Visible : Visibility.Collapsed;
             _gear.Background = Theme.Brush(v == View.Settings ? Theme.Green : Theme.Gray);
             _versionsButton.Background = Theme.Brush(v == View.Versions ? Theme.Green : Theme.Gray);
             if (v == View.Versions) RebuildVersions();
@@ -672,6 +706,13 @@ namespace WLauncher.App
             var hint = Theme.Label("Версии игры общие для всех сборок. Удаление сборки не удаляет версию. Библиотеки и ресурсы остаются, чтобы другие версии не качались заново.", 12, Theme.TextDim);
             hint.Margin = new Thickness(0, 4, 0, 14);
             _versionsList.Children.Add(hint);
+            var total = Theme.Label("Считаю общий размер…", 13, Theme.Text);
+            total.Margin = new Thickness(0, 0, 0, 14);
+            _versionsList.Children.Add(total);
+            Task.Run(() => SizeService.DirSize(Paths.Shared)).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
+                total.Text = t.Status == TaskStatus.RanToCompletion
+                    ? "Всего занято файлами игры (версии, библиотеки, ресурсы, Java): " + SizeService.Format(t.Result)
+                    : "Не удалось посчитать размер.")));
             if (_store.Data.GameVersions.Count == 0)
                 _versionsList.Children.Add(Theme.Label("Пока ничего не устанавливалось.", 14, Theme.TextDim));
             foreach (GameVersion g in new List<GameVersion>(_store.Data.GameVersions))
@@ -720,10 +761,10 @@ namespace WLauncher.App
             text.Children.Add(title);
             text.Children.Add(state);
             string vid = !string.IsNullOrEmpty(g.ResolvedVersion) ? g.ResolvedVersion : g.Mc;
-            Task.Run(() => SizeService.DirSize(Path.Combine(Paths.Shared, "versions", vid))).ContinueWith(t =>
+            Task.Run(() => SizeService.VersionSize(Paths.Shared, vid)).ContinueWith(t =>
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (t.Status == TaskStatus.RanToCompletion && t.Result > 0) state.Text += "  •  " + SizeService.Format(t.Result);
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result > 0) state.Text += "  •  " + SizeService.Format(t.Result) + " (без общих ресурсов и Java)";
                 })));
             dock.Children.Add(text);
             border.Child = dock;
@@ -856,20 +897,16 @@ namespace WLauncher.App
             _stats.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _deleteButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _instIcon.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
-            _skinInst.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             _modsButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             bool modsOk = has && inst.Loader != "Vanilla" && !string.IsNullOrEmpty(inst.Loader);
             _modsButton.IsEnabled = modsOk;
             _modsButton.Opacity = modsOk ? 1.0 : 0.4;
             _modsButton.ToolTip = modsOk ? null : "Для этой сборки моды недоступны: выберите загрузчик (Fabric, Quilt, Forge или NeoForge).";
-            if (!has) _skinInstReset.Visibility = Visibility.Collapsed;
             _empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             if (has)
             {
                 _instName.Text = inst.Name;
                 _instIcon.Content = LoaderIcon.ForInstance(inst, 44);
-                _skinInst.Visibility = Visibility.Visible;
-                _skinInstReset.Visibility = string.IsNullOrEmpty(inst.SkinFile) ? Visibility.Collapsed : Visibility.Visible;
                 _instInfo.Text = "Minecraft " + inst.Version + "   •   " + LoaderText(inst) + (inst.Installed ? "" : "   •   не установлена");
                 string last = inst.LastPlayedUnix > 0
                     ? DateTimeOffset.FromUnixTimeSeconds(inst.LastPlayedUnix).LocalDateTime.ToString("dd.MM.yyyy HH:mm")
@@ -986,7 +1023,6 @@ namespace WLauncher.App
         private string EffectiveSkin()
         {
             Instance i = Selected;
-            if (i != null && !string.IsNullOrEmpty(i.SkinFile)) return i.SkinFile;
             return _store.Data.Settings.SkinFile;
         }
 
@@ -1020,18 +1056,21 @@ namespace WLauncher.App
             _skinInfo.Text = "Скин не выбран. Подойдёт PNG 64×64 (или 64×32).";
         }
 
-        private void PickSkin(bool forInstance)
+        private void PickSkin()
         {
-            Instance inst = Selected;
-            if (forInstance && inst == null) return;
             var dlg = new OpenFileDialog { Filter = "Скин Minecraft (*.png)|*.png", Title = "Выберите файл скина" };
             if (dlg.ShowDialog(this) != true) return;
+            ApplySkin(dlg.FileName);
+        }
+
+        private void ApplySkin(string file)
+        {
             try
             {
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(dlg.FileName);
+                bmp.UriSource = new Uri(file);
                 bmp.EndInit();
                 bool okSize = bmp.PixelWidth == 64 && (bmp.PixelHeight == 64 || bmp.PixelHeight == 32);
                 if (!okSize)
@@ -1040,10 +1079,9 @@ namespace WLauncher.App
                     return;
                 }
                 Directory.CreateDirectory(SkinService.SkinsDir);
-                string dest = Path.Combine(SkinService.SkinsDir, (forInstance ? inst.Id : "all") + "-" + DateTime.Now.Ticks + ".png");
-                File.Copy(dlg.FileName, dest, true);
-                if (forInstance) inst.SkinFile = dest;
-                else _store.Data.Settings.SkinFile = dest;
+                string dest = Path.Combine(SkinService.SkinsDir, "all-" + DateTime.Now.Ticks + ".png");
+                File.Copy(file, dest, true);
+                _store.Data.Settings.SkinFile = dest;
                 SaveData();
                 ShowSkin();
                 ShowSelected();

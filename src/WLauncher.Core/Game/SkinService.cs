@@ -21,7 +21,7 @@ namespace WLauncher.Core.Game
 
         public static void Apply(Instance inst, LauncherSettings settings)
         {
-            string skin = !string.IsNullOrEmpty(inst.SkinFile) ? inst.SkinFile : settings.SkinFile;
+            string skin = settings.SkinFile; // скин один на все сборки
             string gameDir = Paths.InstanceDir(inst.Id);
             string packDir = Path.Combine(gameDir, "resourcepacks");
             string pack = Path.Combine(packDir, PackName);

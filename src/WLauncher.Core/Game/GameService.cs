@@ -30,9 +30,43 @@ namespace WLauncher.Core.Game
     {
         public readonly DownloadStats Stats = new DownloadStats();
 
+        static GameService()
+        {
+            // По умолчанию .NET Framework держит только 2 соединения к одному серверу — отсюда медленные загрузки и «зависания».
+            System.Net.ServicePointManager.DefaultConnectionLimit = 32;
+        }
+
+        private readonly List<HttpClient> _clients = new List<HttpClient>();
+
+        /// <summary>
+        /// Launcher для установки: умеренная параллельность (Mojang отвечает 429 при слишком частых запросах)
+        /// и свой HttpClient, который закрывается после попытки, чтобы оборванные загрузки не держали файлы.
+        /// </summary>
+        private MinecraftLauncher NewInstallLauncher(MinecraftPath path)
+        {
+            var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("W-Launcher");
+            lock (_clients) _clients.Add(http);
+            var p = MinecraftLauncherParameters.CreateDefault(path, http);
+            p.GameInstaller = new ParallelGameInstaller(2, 4, 2048, http);
+            return new MinecraftLauncher(p);
+        }
+
+        private void DisposeClients()
+        {
+            lock (_clients)
+            {
+                foreach (HttpClient c in _clients) { try { c.Dispose(); } catch { } }
+                _clients.Clear();
+            }
+        }
+
         public async Task<List<VersionEntry>> GetVersionsAsync()
         {
-            var launcher = new MinecraftLauncher(SharedPath());
+            // Отдельная папка: список версий не должен конфликтовать с установкой за файл version_manifest_v2.json.
+            string tmp = Path.Combine(Path.GetTempPath(), "w-launcher-manifest");
+            Directory.CreateDirectory(tmp);
+            var launcher = new MinecraftLauncher(new MinecraftPath(tmp));
             var all = await launcher.GetAllVersionsAsync();
             var list = new List<VersionEntry>();
             foreach (var v in all)
@@ -104,7 +138,7 @@ namespace WLauncher.Core.Game
                 && File.Exists(Path.Combine(Paths.Shared, "versions", inst.ResolvedVersion, inst.ResolvedVersion + ".json")))
                 return inst.ResolvedVersion;
 
-            var launcher = new MinecraftLauncher(InstancePath(inst));
+            var launcher = NewInstallLauncher(InstancePath(inst));
             Hook(launcher, progress);
             Stats.SetStage("Скачивание Minecraft " + inst.Version);
             await launcher.InstallAsync(inst.Version, ct);
@@ -152,11 +186,12 @@ namespace WLauncher.Core.Game
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                DisposeClients();
                 try
                 {
                     Touch();
                     string id = await ResolveVersionAsync(inst, progress, ct);
-                    var launcher = new MinecraftLauncher(InstancePath(inst));
+                    var launcher = NewInstallLauncher(InstancePath(inst));
                     Hook(launcher, progress);
                     Touch();
                     // Если 30 секунд нет ни байта, считаем загрузку зависшей и пробуем заново (уже скачанное не качается повторно).
@@ -178,11 +213,13 @@ namespace WLauncher.Core.Game
                         try { await launcher.InstallAsync(id, stall.Token); }
                         finally { stall.Cancel(); }
                     }
+                    DisposeClients();
                     inst.Installed = true;
                     return;
                 }
                 catch (Exception ex)
                 {
+                    DisposeClients(); // закрываем соединения, чтобы оборванные загрузки отпустили файлы
                     if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     attempt++;
                     Log.Write("Установка «" + inst.Name + "» (" + inst.Version + " " + inst.Loader + "), попытка " + attempt + ": " + ex);

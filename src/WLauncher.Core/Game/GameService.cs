@@ -295,7 +295,14 @@ namespace WLauncher.Core.Game
                 Session = MSession.CreateOfflineSession(NickFormat.Strip(settings.Nickname)),
                 MaximumRamMb = settings.MaxRamMb
             };
-            if (!inst.Installed) return await launcher.InstallAndBuildProcessAsync(id, option);
+            if (!inst.Installed || inst.NeedRepair)
+            {
+                // Файлы повреждены (например, обрыв при загрузке Java): полная проверка и докачка недостающего.
+                progress("Проверяю и восстанавливаю файлы игры…", -1);
+                Process rp = await launcher.InstallAndBuildProcessAsync(id, option);
+                inst.NeedRepair = false;
+                return rp;
+            }
 
             // Игра уже установлена: проверять хеши тысяч файлов при каждом запуске долго, поэтому собираем запуск сразу.
             try

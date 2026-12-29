@@ -86,6 +86,8 @@ namespace WLauncher.App
         private View _view = View.Play;
         private readonly bool _background;
         private bool _loading = true;
+        private readonly HashSet<string> _jvmCrash = new HashSet<string>();
+        private readonly HashSet<string> _repairTried = new HashSet<string>();
         private bool _installing;
         private string _busyId;
         private CancellationTokenSource _cts;
@@ -1343,7 +1345,10 @@ namespace WLauncher.App
                     int lines = 0;
                     DataReceivedEventHandler h = (so, ev) =>
                     {
-                        if (ev.Data != null && lines++ < 300) Log.Write("[игра] " + ev.Data);
+                        if (ev.Data == null) return;
+                        if (lines++ < 300) Log.Write("[игра] " + ev.Data);
+                        if (ev.Data.Contains("jimage.dll") || ev.Data.Contains("EXCEPTION_ACCESS_VIOLATION"))
+                            lock (_jvmCrash) _jvmCrash.Add(inst.Id);
                     };
                     proc.OutputDataReceived += h;
                     proc.ErrorDataReceived += h;
@@ -1390,6 +1395,23 @@ namespace WLauncher.App
                     ? "Игра закрыта. Сыграно: " + FormatTime(played) + "."
                     : "Игра закрылась с кодом " + code + ". Сыграно: " + FormatTime(played) + ". Подробности: Настройки → Открыть журнал.";
             Log.Write("Игра закрыта (" + inst.Name + "), код " + code);
+            bool jvm;
+            lock (_jvmCrash) jvm = _jvmCrash.Remove(inst.Id);
+            if (jvm && code != 0)
+            {
+                // Падение внутри Java (jimage.dll) = файлы среды Java скачались не до конца. Восстанавливаем и пробуем ещё раз.
+                inst.NeedRepair = true;
+                SaveData();
+                Log.Write("Файлы Java повреждены, запускаю восстановление.");
+                _status.Text = "Файлы Java повреждены. Восстанавливаю и запускаю заново…";
+                if (!_repairTried.Contains(inst.Id))
+                {
+                    _repairTried.Add(inst.Id);
+                    Dispatcher.BeginInvoke(new Action(() => { var ignored = PlayAsync(inst); }));
+                }
+                else _status.Text = "Игра снова упала из-за Java. Нажмите «Играть» ещё раз — файлы будут проверены заново.";
+            }
+            else _repairTried.Remove(inst.Id);
             _loading = true;
             RebuildList();
             _loading = false;

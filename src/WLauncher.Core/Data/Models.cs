@@ -21,6 +21,7 @@ namespace WLauncher.Core.Data
         public int IconIndex { get; set; } = -1;
         public string CustomIcon { get; set; }
         public bool FabricApiDone { get; set; }
+        public bool NeedRepair { get; set; }
         public bool LoaderDone { get; set; }
         public List<ModEntry> Mods { get; set; } = new List<ModEntry>();
     }
